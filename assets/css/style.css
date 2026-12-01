@@ -878,6 +878,8 @@ dd.has-icon .ti { width: 14px; height: 14px; opacity: 1; }
 .wcard a:hover .wcard__cta .icon { transform: translate(2px, -2px); }
 .writeups__topics { margin-top: 20px; max-width: 760px; color: var(--muted); font-size: 0.95rem; }
 
+.method__more { margin-top: 18px; }
+
 /* 17. Resume --------------------------------------------------------------- */
 .resume {
   position: relative; isolation: isolate; overflow: hidden;
@@ -986,6 +988,17 @@ dd.has-icon .ti { width: 14px; height: 14px; opacity: 1; }
   .collection__list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .method__steps { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 32px; }
   .method__steps::before { display: none; }
+}
+
+/* Nav only: the full link row needs ~1280px, so tighten it first, then switch to the burger menu */
+@media (max-width: 1360px) {
+  .nav__links a { padding: 8px 9px; }
+}
+@media (max-width: 1279px) {
+  .nav__links, .nav__cta { display: none; }
+  .nav__burger { display: block; margin-left: 10px; }
+  .theme { margin-left: auto; }
+  .theme__btn { height: 44px; }
 }
 
 @media (max-width: 960px) {

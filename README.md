@@ -24,10 +24,13 @@ I'm a cybersecurity engineer working in application security, vulnerability rese
 
 ```
 .
-├── index.html                  # Single-page site (all content lives here)
+├── index.html                  # Portfolio homepage
+├── methodology.html            # "My Methodology" bug bounty handbook page
 ├── assets/
-│   ├── css/style.css           # Styles, animations, responsive layout
-│   ├── js/main.js              # Terminal, navigation, lightbox and other interactions
+│   ├── css/style.css           # Shared tokens, nav, homepage styles, responsive layout
+│   ├── css/methodology.css     # Handbook layout: sidebar, search, code blocks, checklists
+│   ├── js/main.js              # Terminal, navigation, lightbox and other homepage interactions
+│   ├── js/methodology.js       # Handbook: TOC, scroll spy, search, copy buttons, checklists
 │   └── img/
 │       ├── portrait.webp       # Hero portrait (background removed; animated in main.js)
 │       ├── certs/              # Optimized WebP certificate images and thumbnails

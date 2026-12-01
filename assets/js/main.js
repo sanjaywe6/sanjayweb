@@ -239,6 +239,7 @@
   if (burger && menu) {
     burger.addEventListener('click', () => (menuOpen ? closeMenu() : openMenu()));
     menuLinks.forEach((a) => a.addEventListener('click', (e) => {
+      if (!a.getAttribute('href').startsWith('#')) { closeMenu(false); return; }   // other pages: let the browser navigate
       e.preventDefault();
       const target = $(a.getAttribute('href'));
       closeMenu(false);
@@ -254,7 +255,7 @@
         else if (!e.shiftKey && i === items.length - 1) { e.preventDefault(); items[0].focus(); }
       }
     });
-    window.addEventListener('resize', () => { if (menuOpen && window.innerWidth > 960) closeMenu(false); });
+    window.addEventListener('resize', () => { if (menuOpen && window.innerWidth > 1279) closeMenu(false); });
   }
 
   /* ---------------------------------------------------------------- Reveal on scroll */
