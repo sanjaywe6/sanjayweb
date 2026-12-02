@@ -451,42 +451,82 @@ site:github.com "example.com"
 
     <h3 id="sub-passive"><span class="n">2.1</span>Passive enumeration</h3>
     <p><strong>Strength:</strong> no traffic to the target, broad coverage, good for forgotten and legacy assets. <strong>Limitation:</strong> it only finds what has been publicly recorded somewhere, and source data can be stale, misattributed or third party.</p>
-    <p><strong>Sources:</strong> Certificate Transparency logs, search indexes, DNS datasets, historical DNS, threat intelligence, internet-wide scan datasets, public code repositories and passive-recon APIs.</p>
+    <p><strong>Core sources:</strong> threat-intelligence passive DNS (VirusTotal), relationship graphs (VirusTotal Graph), internet-wide scan and certificate data (Censys) and Certificate Transparency logs (crt.sh). Each one sees a different slice of the internet, so use all of them.</p>
     <div class="tbl"><table>
-      <thead><tr><th>Tool / source</th><th>Strength</th><th>Limitation / note</th></tr></thead>
+      <thead><tr><th>Source</th><th>What it gives</th><th>Access / limitation</th></tr></thead>
       <tbody>
-        <tr><td><a href="https://github.com/projectdiscovery/subfinder">Subfinder</a></td><td>Fast multi-source aggregation</td><td>API keys expand coverage considerably</td></tr>
-        <tr><td><a href="https://github.com/owasp-amass/amass">Amass</a> (passive)</td><td>Deep, broad graph of data sources</td><td>Configure data sources as documented; CLI changed in v4+</td></tr>
-        <tr><td><a href="https://github.com/tomnomnom/assetfinder">Assetfinder</a></td><td>Quick and simple</td><td>Limited source context</td></tr>
-        <tr><td><a href="https://github.com/Findomain/Findomain">Findomain</a></td><td>Fast, CT-heavy, multiple sources</td><td>Check API configuration and current flags</td></tr>
-        <tr><td><a href="https://crt.sh/">crt.sh</a> / <a href="https://sslmate.com/certspotter/">CertSpotter</a></td><td>Certificate Transparency names</td><td>Includes expired, wildcard, typo and third-party names; respect service availability</td></tr>
-        <tr><td><a href="https://chaos.projectdiscovery.io/">Chaos</a></td><td>ProjectDiscovery recon dataset</td><td>Needs a (free) PDCP API key; coverage depends on dataset updates</td></tr>
-        <tr><td><a href="https://securitytrails.com/">SecurityTrails</a> · <a href="https://www.virustotal.com/">VirusTotal</a> · <a href="https://www.shodan.io/">Shodan</a> · <a href="https://search.censys.io/">Censys</a></td><td>Historical DNS, certificate relationships, internet-wide view</td><td>Coverage, freshness and query limits vary; use under account terms</td></tr>
-        <tr><td>Search engines, public code, historical DNS</td><td>Forgotten and legacy names</td><td>Results may be stale or third party</td></tr>
+        <tr><td><a href="https://www.virustotal.com/">VirusTotal</a></td><td>Passive DNS: subdomains and historical resolutions observed by VT's crawlers, URL scans and file sandboxes</td><td>Free API key; public API is limited to 4 req/min and 500 req/day. Data can be old or include decommissioned hosts</td></tr>
+        <tr><td><a href="https://www.virustotal.com/graph/">VirusTotal Graph</a></td><td>Visual pivoting between domains, subdomains, IPs, certificates and siblings</td><td>Web UI with a free community account. Graphs saved on free accounts may be <strong>publicly visible</strong></td></tr>
+        <tr><td><a href="https://search.censys.io/">Censys</a></td><td>Hosts and certificates from internet-wide scans, including names on non-standard ports</td><td>Free account with monthly query credits; API ID and secret are needed for the CLI</td></tr>
+        <tr><td><a href="https://crt.sh/">crt.sh</a></td><td>Every name in logged TLS certificates (Certificate Transparency)</td><td>No key needed. Includes expired, wildcard, typo and third-party names; slow or times out under load</td></tr>
       </tbody>
     </table></div>
-<pre data-lang="bash"><code># Subfinder — add provider API keys in ~/.config/subfinder/provider-config.yaml for best coverage
-subfinder -d example.com -all -silent -o recon/passive/subfinder.txt
 
-# Amass passive
-amass enum -passive -d example.com -o recon/passive/amass.txt
+    <h4 id="sub-vt">VirusTotal</h4>
+    <p>Browse <code>https://www.virustotal.com/gui/domain/example.com/relations</code> for a quick look, or pull the full list through API v3. The API returns 40 results per page, so follow <code>links.next</code> until it runs out.</p>
+<pre data-lang="bash" data-title="virustotal"><code># export VT_API_KEY=... (Profile → API key)
+url="https://www.virustotal.com/api/v3/domains/example.com/subdomains?limit=40"
+while [ -n "$url" ]; do
+  resp=$(curl -s -H "x-apikey: $VT_API_KEY" "$url")
+  echo "$resp" | jq -r '.data[].id'
+  url=$(echo "$resp" | jq -r '.links.next // empty')
+  sleep 15   # public API: 4 requests/minute
+done | sort -u &gt; recon/passive/virustotal.txt
 
-# Assetfinder
-assetfinder --subs-only example.com > recon/passive/assetfinder.txt
+# Historical A records for the apex: candidate IPs to pivot on
+curl -s -H "x-apikey: $VT_API_KEY" \
+  "https://www.virustotal.com/api/v3/domains/example.com/resolutions?limit=40" \
+  | jq -r '.data[].attributes.ip_address' | sort -u &gt; recon/passive/vt-ips.txt</code></pre>
 
-# Findomain
-findomain -t example.com -u recon/passive/findomain.txt
+    <h4 id="sub-vtgraph">VirusTotal Graph</h4>
+    <p>The graph is the best way to <strong>see</strong> how an organization's infrastructure hangs together, and to find hosts that never appear under the obvious apex.</p>
+    <ol class="list">
+      <li>Open <a href="https://www.virustotal.com/graph/">virustotal.com/graph</a>, sign in, and add <code>example.com</code> as the first node.</li>
+      <li>Expand the node's relationships: <strong>subdomains</strong>, <strong>resolutions</strong> (IPs), <strong>siblings</strong> and <strong>historical SSL certificates</strong>.</li>
+      <li>Pivot on shared IPs and certificates. Hostnames clustered on the same IP or certificate often belong to the same environment, such as a staging cluster or a legacy data center.</li>
+      <li>Copy new hostnames into <code>recon/passive/vt-graph.txt</code> with a note on the pivot path that led to each one.</li>
+    </ol>
+<pre data-lang="bash" data-title="graph pivot via API"><code># Same pivot from the command line: every hostname VT has seen on one IP
+curl -s -H "x-apikey: $VT_API_KEY" \
+  "https://www.virustotal.com/api/v3/ip_addresses/203.0.113.10/resolutions?limit=40" \
+  | jq -r '.data[].attributes.host_name' | sort -u</code></pre>
+    <aside class="callout callout--warn"><svg class="icon" aria-hidden="true"><use href="#ic-warn"/></svg><div><p class="callout__t">Shared IPs are not shared ownership</p><p>CDNs, cloud load balancers and shared hosting put unrelated tenants on one IP. Treat every pivoted name as a <strong>lead</strong> and confirm scope before you touch it. Don't save graphs that expose unreported research on a public account.</p></div></aside>
 
-# Certificate Transparency via crt.sh + jq
-curl -s "https://crt.sh/?q=%25.example.com&amp;output=json" \
-  | jq -r '.[].name_value' | sed 's/\*\.//g' | sort -u > recon/passive/crtsh.txt
+    <h4 id="sub-censys">Censys</h4>
+    <p>Use the web UI first (<code>dns.names: example.com</code> on hosts, <code>names: example.com</code> on certificates), then script it with the official CLI.</p>
+<pre data-lang="bash" data-title="censys"><code># pip install censys &amp;&amp; censys config   (API ID + secret from your account page)
 
-# Chaos (needs a PDCP API key)
-chaos -d example.com -silent -o recon/passive/chaos.txt</code></pre>
+# Certificates that contain the domain → every SAN name
+censys search 'names: example.com' --index-type certificates --pages 5 \
+  | jq -r '.[].names[]' | sed 's/^\*\.//' | tr '[:upper:]' '[:lower:]' \
+  | grep -E '(^|\.)example\.com$' | sort -u &gt; recon/passive/censys-certs.txt
+
+# Hosts currently serving those names, which also reveals non-standard ports
+censys search 'dns.names: example.com' --index-type hosts --pages 5 \
+  | jq -r '.[].dns.names[]?' | grep -E '(^|\.)example\.com$' \
+  | sort -u &gt; recon/passive/censys-hosts.txt</code></pre>
+    <p class="mono" style="font-size:12.5px;color:var(--muted)">Censys is migrating from Search v2 to the Censys Platform: check the query syntax and CLI against your account's current API <a class="flag" href="#appendix-flags">verify</a></p>
+
+    <h4 id="sub-crtsh">crt.sh</h4>
+    <p>Certificate Transparency is the highest-yield free source (see <a href="#sub-ct">2.2</a>). <code>%25</code> is a URL-encoded <code>%</code> wildcard.</p>
+<pre data-lang="bash" data-title="crt.sh"><code># Every name ever logged: strip "*.", lowercase, scope and dedupe
+curl -s --retry 3 --max-time 90 "https://crt.sh/?q=%25.example.com&amp;output=json" \
+  | jq -r '.[].name_value' | sed 's/^\*\.//' | tr '[:upper:]' '[:lower:]' \
+  | grep -E '(^|\.)example\.com$' | sort -u &gt; recon/passive/crtsh.txt
+
+# Only certificates that are still valid (fewer dead hosts)
+curl -s "https://crt.sh/?q=%25.example.com&amp;output=json&amp;exclude=expired" \
+  | jq -r '.[].name_value' | sed 's/^\*\.//' | sort -u &gt; recon/passive/crtsh-valid.txt
+
+# Pivot on the certificate Organization field to find other root domains (confirm ownership!)
+curl -s "https://crt.sh/?O=Example%20Inc&amp;output=json" | jq -r '.[].common_name' | sort -u</code></pre>
+
+    <p><strong>Also worth a pass:</strong> <a href="https://securitytrails.com/">SecurityTrails</a>, <a href="https://www.shodan.io/">Shodan</a>, <a href="https://chaos.projectdiscovery.io/">Chaos</a>, <a href="https://github.com/tomnomnom/assetfinder">Assetfinder</a>, <a href="https://github.com/Findomain/Findomain">Findomain</a>, search engines and public code. Their coverage, freshness and query limits vary.</p>
     <ul class="checklist" data-key="sub-passive" data-title="passive enumeration">
-      <li>Run <strong>multiple</strong> passive tools; coverage differs significantly between sources.</li>
-      <li>Add API keys (SecurityTrails, VirusTotal, Censys, Shodan, GitHub, PDCP) to Subfinder/Amass config.</li>
-      <li>Pull CT logs directly from crt.sh as a cross-check.</li>
+      <li>Query <strong>all four</strong> core sources; coverage differs significantly between them.</li>
+      <li>Pull VirusTotal subdomains <strong>and</strong> resolutions; pivot on the IPs in VT Graph.</li>
+      <li>Run both the Censys certificate and host queries; note any non-standard ports.</li>
+      <li>Pull crt.sh with and without expired certificates; strip wildcard prefixes.</li>
       <li>Save each source <strong>separately</strong> with collection date, source and command/query notes.</li>
       <li>Include the apex explicitly when in scope.</li>
     </ul>
@@ -501,32 +541,74 @@ chaos -d example.com -silent -o recon/passive/chaos.txt</code></pre>
     <h3 id="sub-active"><span class="n">2.3</span>Active enumeration &amp; DNS brute force</h3>
     <p><strong>Why:</strong> it finds hosts that were never publicly recorded. <strong>Caution:</strong> it sends DNS traffic. Run it only if the program permits active DNS discovery, use trusted resolvers at conservative rates, and do no recursive exploration beyond scope.</p>
     <div class="tbl"><table>
-      <thead><tr><th>Tool</th><th>Role</th></tr></thead>
+      <thead><tr><th>Tool</th><th>Technique</th><th>Traffic it generates</th></tr></thead>
       <tbody>
-        <tr><td><a href="https://github.com/d3mondev/puredns">puredns</a></td><td>MassDNS wrapper: brute force + resolve + wildcard filtering</td></tr>
-        <tr><td><a href="https://github.com/blechschmidt/massdns">MassDNS</a></td><td>High-performance stub resolver (deliberately lower concurrency)</td></tr>
-        <tr><td><a href="https://github.com/projectdiscovery/shuffledns">shuffledns</a></td><td>massdns wrapper for brute force/resolution; check current flags and rate controls</td></tr>
-        <tr><td><a href="https://github.com/projectdiscovery/dnsx">dnsx</a></td><td>Fast DNS toolkit: resolve, record types, filtering</td></tr>
-        <tr><td><a href="https://github.com/owasp-amass/amass">Amass</a> (active)</td><td>Brute force + alterations</td></tr>
-        <tr><td><a href="https://github.com/vortexau/dnsvalidator">dnsvalidator</a></td><td>Builds a validated resolver list</td></tr>
+        <tr><td><a href="https://github.com/projectdiscovery/subfinder">Subfinder</a></td><td>Aggregates dozens of sources, then optionally resolves results (<code>-active</code>) and removes wildcards (<code>-nW</code>)</td><td>DNS lookups through your resolvers, only when resolving</td></tr>
+        <tr><td><a href="https://github.com/OJ/gobuster">Gobuster</a></td><td><code>dns</code> mode: wordlist brute force. <code>vhost</code> mode: Host-header guessing</td><td>One DNS query (or HTTP request) per word</td></tr>
+        <tr><td><a href="https://github.com/owasp-amass/amass">Amass</a> (active)</td><td>Brute force, name alterations, zone-transfer attempts, certificate grabbing from live hosts</td><td>DNS queries plus TLS connections to target hosts</td></tr>
+        <tr><td><a href="https://github.com/ffuf/ffuf">ffuf</a></td><td>HTTP-based discovery: <code>FUZZ.example.com</code> in the URL, or in the Host header</td><td>DNS plus an HTTP request for every resolving name</td></tr>
       </tbody>
     </table></div>
-    <p><strong>Wordlists:</strong> the <code>Discovery/DNS</code> lists in <a href="https://github.com/danielmiessler/SecLists">SecLists</a> and <a href="https://github.com/n0kovo/n0kovo_subdomains">n0kovo_subdomains</a>. Prefer a curated list appropriate to the organization.</p>
-<pre data-lang="bash"><code># 1) Build a clean, trusted resolvers.txt first (dnsvalidator or a known-good list).
-#    Bad resolvers = false positives at scale.
+    <p><strong>Wordlists:</strong> the <code>Discovery/DNS</code> lists in <a href="https://github.com/danielmiessler/SecLists">SecLists</a> (for example <code>subdomains-top1million-20000.txt</code>) and <a href="https://github.com/n0kovo/n0kovo_subdomains">n0kovo_subdomains</a>. Prefer a curated list appropriate to the organization.</p>
+    <p><strong>Resolvers first:</strong> build a clean <code>resolvers.txt</code> with <a href="https://github.com/vortexau/dnsvalidator">dnsvalidator</a> or a known-good list. Bad resolvers produce false positives at scale.</p>
 
-# 2) Brute force with wildcard filtering
-puredns bruteforce wordlist.txt example.com -r resolvers.txt --write recon/active/puredns.txt
+    <h4 id="sub-subfinder">Subfinder</h4>
+<pre data-lang="bash" data-title="subfinder"><code># Provider API keys (VirusTotal, Censys, SecurityTrails, Shodan, GitHub, PDCP) go in
+# ~/.config/subfinder/provider-config.yaml — they expand coverage considerably.
 
-# Alternatives — same idea, different engines
-shuffledns -d example.com -w wordlist.txt -r resolvers.txt -mode bruteforce -silent \
-  -o recon/active/shuffledns.txt
-amass enum -active -brute -d example.com -w wordlist.txt -o recon/active/amass-active.txt
-massdns -r resolvers.txt -t A -o S -w recon/active/massdns.txt names.txt</code></pre>
+# All sources, recursive-capable sources included
+subfinder -d example.com -all -recursive -silent -o recon/active/subfinder-all.txt
+
+# Resolve results, drop wildcard answers, print IPs: live hosts only
+subfinder -d example.com -all -active -nW -ip -rL resolvers.txt -silent \
+  -o recon/active/subfinder-live.txt
+
+# Many root domains, JSON lines with the source of every hit (provenance)
+subfinder -dL roots.txt -all -oJ -cs -silent -o recon/active/subfinder.jsonl</code></pre>
+
+    <h4 id="sub-gobuster">Gobuster</h4>
+<pre data-lang="bash" data-title="gobuster"><code># DNS brute force against one resolver, moderate threads
+gobuster dns --domain example.com --wordlist wordlist.txt \
+  --resolver 1.1.1.1:53 --threads 20 --output recon/active/gobuster-dns.raw
+
+# Gobuster prints "Found: host" lines; keep only the hostname
+awk '/Found:/{print $2}' recon/active/gobuster-dns.raw | sort -u &gt; recon/active/gobuster-dns.txt
+
+# Wildcard zone: gobuster aborts by default. Add --wildcard only if you filter afterwards (2.7)
+
+# Virtual hosts on an approved server (see 2.5)
+gobuster vhost --url https://app.example.com --wordlist vhosts.txt --append-domain \
+  --threads 10 --delay 200ms --output recon/active/gobuster-vhost.txt</code></pre>
+    <p class="mono" style="font-size:12.5px;color:var(--muted)">Gobuster renamed several short flags in v3.7; the long flags shown here work in both versions <a class="flag" href="#appendix-flags">verify</a></p>
+
+    <h4 id="sub-amass">Amass</h4>
+<pre data-lang="bash" data-title="amass"><code># Active enumeration: brute force + certificate grabbing + zone-transfer attempts
+amass enum -active -brute -w wordlist.txt -d example.com \
+  -rf resolvers.txt -dns-qps 100 -timeout 60
+
+# v4+ stores results in its graph database; export the discovered names
+amass subs -names -d example.com &gt; recon/active/amass-active.txt</code></pre>
+    <p class="mono" style="font-size:12.5px;color:var(--muted)">Amass's CLI changed in v4 and again in v5: confirm the flags with <code>amass enum -h</code> <a class="flag" href="#appendix-flags">verify</a></p>
+
+    <h4 id="sub-ffuf">ffuf</h4>
+    <p>ffuf only finds names that <strong>resolve and answer HTTP</strong>. That makes it a good complement to pure DNS brute force, because it skips straight to reachable web apps.</p>
+<pre data-lang="bash" data-title="ffuf"><code># Subdomain in the URL: unresolvable names error out silently, live ones are reported
+ffuf -u https://FUZZ.example.com/ -w wordlist.txt \
+  -t 20 -rate 20 -mc all -ac -of json -o recon/active/ffuf-sub.json
+
+# Extract hostnames from the JSON output
+jq -r '.results[].url' recon/active/ffuf-sub.json \
+  | sed -E 's#^https?://##; s#/.*##' | sort -u &gt; recon/active/ffuf-sub.txt
+
+# Host-header mode for names that exist only on a shared server (see 2.5)
+ffuf -u https://app.example.com/ -H "Host: FUZZ.example.com" -w vhosts.txt \
+  -rate 2 -mc all -fs 0 -ac</code></pre>
+    <p><strong>High-volume alternative:</strong> for very large wordlists, <a href="https://github.com/d3mondev/puredns">puredns</a> (MassDNS-based, with built-in wildcard filtering) is much faster: <code>puredns bruteforce wordlist.txt example.com -r resolvers.txt --write recon/active/puredns.txt</code>. Use it only where the program tolerates the query rate.</p>
     <ul class="checklist" data-key="sub-active" data-title="active enumeration">
       <li>Confirm that DNS brute force and virtual-host probing are permitted.</li>
       <li>Always use a <strong>validated resolver list</strong>.</li>
-      <li>Bound concurrency so DNS and application availability are not affected; many programs dislike aggressive DNS floods.</li>
+      <li>Bound concurrency (<code>--threads</code>, <code>-dns-qps</code>, <code>-rate</code>) so DNS and application availability are not affected; many programs dislike aggressive DNS floods.</li>
+      <li>Check for wildcard DNS before trusting Gobuster or ffuf hits (2.7).</li>
       <li>Brute force with a quality wordlist, then <strong>permute the winners</strong> and re-resolve (2.4).</li>
     </ul>
 
