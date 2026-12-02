@@ -347,35 +347,88 @@ mkdir -p "targets/$TARGET"/{recon/{passive,active,merged},ports,urls/{raw,normal
     <h3 id="recon-fingerprint"><span class="n">1.2</span>Technology fingerprinting</h3>
     <p><strong>Why:</strong> knowing the stack narrows the tests (template-injection probes differ by engine, for example), points to likely misconfigurations, and flags known-vulnerable versions. <strong>Fingerprinting is a hypothesis aid, not proof of a vulnerable version.</strong> Cross-check at least two signals and avoid intrusive version probes.</p>
     <p><strong>Identify:</strong> web servers, languages, frameworks, CMS, JavaScript frameworks and libraries, CDN/WAF, hosting/cloud provider, DNS provider, identity provider (SSO/IdP), API style, and third-party scripts and integrations.</p>
-    <div class="tbl"><table>
+    <div class="tbl" data-tools="recon-fingerprint" data-title="fingerprinting tools"><table>
       <thead><tr><th>Tool</th><th>Purpose</th><th>Notes</th></tr></thead>
       <tbody>
-        <tr><td><a href="https://github.com/projectdiscovery/httpx">httpx</a></td><td>HTTP probing: status, title, tech, server, TLS, CDN</td><td>Richer output than <code>httprobe</code>; JSON output for pipelines.</td></tr>
-        <tr><td><a href="https://github.com/urbanadventurer/WhatWeb">WhatWeb</a></td><td>Stack / CMS / plugin fingerprints</td><td>Level 1 is light; aggressive level 3 sends extra requests, so use it in scope only.</td></tr>
-        <tr><td><a href="https://www.wappalyzer.com/">Wappalyzer</a></td><td>Browser-based technology profiling</td><td>Verify its results against real responses and assets.</td></tr>
-        <tr><td><a href="https://nmap.org/book/man.html">Nmap</a></td><td>Service/version detection on authorized hosts</td><td>Default NSE scripts (<code>-sC</code>) are more intrusive; use them only where permitted.</td></tr>
-        <tr><td><a href="https://builtwith.com/">BuiltWith</a></td><td>Passive technology history and profile</td><td>Treat inferred results as leads.</td></tr>
-        <tr><td><a href="https://retirejs.github.io/retire.js/">Retire.js</a></td><td>Known-vulnerable JavaScript libraries</td><td>A version match does not prove the vulnerable code path is reachable.</td></tr>
-        <tr><td><a href="https://github.com/EnableSecurity/wafw00f">WAFW00F</a></td><td>WAF fingerprint hints</td><td>Affects payload encoding and whether traffic reaches the origin.</td></tr>
+        <tr data-tool="tool-httpx"><td><a href="https://github.com/projectdiscovery/httpx">httpx</a></td><td>HTTP probing: status, title, tech, server, TLS, CDN</td><td>Richer output than <code>httprobe</code>; JSON output for pipelines.</td></tr>
+        <tr data-tool="tool-whatweb"><td><a href="https://github.com/urbanadventurer/WhatWeb">WhatWeb</a></td><td>Stack / CMS / plugin fingerprints</td><td>Level 1 is light; aggressive level 3 sends extra requests, so use it in scope only.</td></tr>
+        <tr data-tool="tool-wappalyzer"><td><a href="https://www.wappalyzer.com/">Wappalyzer</a></td><td>Browser-based technology profiling</td><td>Verify its results against real responses and assets.</td></tr>
+        <tr data-tool="tool-nmap-fp"><td><a href="https://nmap.org/book/man.html">Nmap</a></td><td>Service/version detection on authorized hosts</td><td>Default NSE scripts (<code>-sC</code>) are more intrusive; use them only where permitted.</td></tr>
+        <tr data-tool="tool-builtwith"><td><a href="https://builtwith.com/">BuiltWith</a></td><td>Passive technology history and profile</td><td>Treat inferred results as leads.</td></tr>
+        <tr data-tool="tool-retire"><td><a href="https://retirejs.github.io/retire.js/">Retire.js</a></td><td>Known-vulnerable JavaScript libraries</td><td>A version match does not prove the vulnerable code path is reachable.</td></tr>
+        <tr data-tool="tool-wafw00f"><td><a href="https://github.com/EnableSecurity/wafw00f">WAFW00F</a></td><td>WAF fingerprint hints</td><td>Affects payload encoding and whether traffic reaches the origin.</td></tr>
       </tbody>
     </table></div>
-<pre data-lang="bash"><code># WhatWeb — level 1 (one request per target) first; level 3 is aggressive and active
-whatweb -a 1 https://app.example.com
-whatweb -a 3 https://app.example.com
+    <div class="tool-details">
+      <div class="tool-detail" id="tool-httpx">
+        <p>The workhorse for turning a host list into a profiled inventory. One request per host and port returns status, title, server, technologies, CDN and TLS data.</p>
+<pre data-lang="bash"><code># Quick look at a single host
+echo app.example.com | httpx -status-code -title -tech-detect -server -cdn
 
-# httpx — status, title, server, tech and CDN signal for a list of live hosts
+# Profile a list of live hosts; JSON lines for later processing
 httpx -l hosts.txt -status-code -title -tech-detect -server -cdn -follow-redirects \
   -json -o recon/merged/httpx-tech.jsonl
 
-# Nmap service/version detection on a single authorized host, low timing
+# URL + detected technologies, one host per line
+jq -r '[.url, ((.tech // []) | join(","))] | @tsv' recon/merged/httpx-tech.jsonl</code></pre>
+      </div>
+      <div class="tool-detail" id="tool-whatweb">
+        <p>Matches responses against a large plugin set (CMS, frameworks, analytics, server headers). The aggression level controls how many requests it sends.</p>
+<pre data-lang="bash"><code># Level 1 (stealthy): one request per target, start here
+whatweb -a 1 https://app.example.com
+
+# Level 3 (aggressive): extra requests to confirm plugins and versions, in scope only
+whatweb -a 3 https://app.example.com
+
+# A list of hosts with JSON output
+whatweb -a 1 -i hosts.txt --log-json=recon/whatweb.json</code></pre>
+      </div>
+      <div class="tool-detail" id="tool-wappalyzer">
+        <p>A browser extension that identifies technologies from pages you are already browsing. It sends no traffic beyond your normal visit, which makes it the lowest-noise option.</p>
+        <ol class="list">
+          <li>Install the extension and browse the app both <strong>logged out and logged in</strong>; different bundles load in each state.</li>
+          <li>Record the technologies and versions in your target notes.</li>
+          <li>Confirm each one against a real signal: a header, cookie name, asset path or error page.</li>
+        </ol>
+      </div>
+      <div class="tool-detail" id="tool-nmap-fp">
+        <p>Service and version detection for anything beyond plain HTTP(S). Use low timing and a short port list on one authorized host at a time.</p>
+<pre data-lang="bash"><code># Version detection on common web ports, low timing
 nmap -sV -Pn -T2 -p 80,443,8080,8443 app.example.com -oA ports/nmap_app
 
-# WAF fingerprint
+# Default NSE scripts are more intrusive: only where the program permits
+nmap -sV -sC -Pn -T2 -p 443 app.example.com</code></pre>
+      </div>
+      <div class="tool-detail" id="tool-builtwith">
+        <p>A passive technology profile with history: what the site runs now and what it ran before. It sends zero traffic to the target.</p>
+        <ol class="list">
+          <li>Open <code>https://builtwith.com/example.com</code> and note frameworks, CMS, analytics, CDN and payment providers.</li>
+          <li>Check the technology history. Removed technologies point to legacy hosts that may still be running.</li>
+          <li>Use the <strong>relationship profile</strong> (<code>builtwith.com/relationships/example.com</code>) to find other domains that share analytics or tag-manager IDs. Confirm ownership before treating any of them as in scope.</li>
+        </ol>
+      </div>
+      <div class="tool-detail" id="tool-retire">
+        <p>Scans JavaScript files for library versions with known vulnerabilities. Download first-party JS from in-scope hosts first, then scan the folder.</p>
+<pre data-lang="bash"><code># Scan downloaded first-party JavaScript
+retire --path ./js/
+
+# JSON report for your notes
+retire --path ./js/ --outputformat json --outputpath recon/retire.json</code></pre>
+        <aside class="callout callout--flag"><svg class="icon" aria-hidden="true"><use href="#ic-flag"/></svg><div><p class="callout__t">Verify flags</p><p>The sources disagree on the Retire.js option (<code>--path</code> vs. <code>--jspath</code>). Check <code>retire --help</code> for the installed version. <a href="#appendix-flags">Details</a>.</p></div></aside>
+      </div>
+      <div class="tool-detail" id="tool-wafw00f">
+        <p>Sends a few normal and slightly malformed requests and matches the responses against known WAF signatures.</p>
+<pre data-lang="bash"><code># Identify the WAF in front of one host
 wafw00f https://app.example.com
 
-# Retire.js against first-party JavaScript you downloaded from in-scope hosts
-retire --path ./js/</code></pre>
-    <aside class="callout callout--flag"><svg class="icon" aria-hidden="true"><use href="#ic-flag"/></svg><div><p class="callout__t">Verify flags</p><p>The sources disagree on the Retire.js option (<code>--path</code> vs. <code>--jspath</code>). Check <code>retire --help</code> for the installed version. <a href="#appendix-flags">Details</a>.</p></div></aside>
+# Test every signature instead of stopping at the first match
+wafw00f -a https://app.example.com
+
+# A list of hosts
+wafw00f -i hosts.txt -o recon/waf.json</code></pre>
+        <p>"No WAF detected" does not mean there is none; some WAFs only react to attack-like input.</p>
+      </div>
+    </div>
     <ul class="checklist" data-key="recon-fingerprint" data-title="fingerprinting">
       <li>Fingerprint the primary application and a sample of interesting subdomains.</li>
       <li>Record server, framework, language, CMS, front-end framework, CDN/WAF, hosting, DNS, IdP, API style and third-party tags, with <strong>evidence and confidence</strong> (header, asset path, cookie, DNS or passive source). Banners can be spoofed or stale.</li>
@@ -396,29 +449,69 @@ retire --path ./js/</code></pre>
     <p><strong>Why:</strong> secrets in public code and configuration are among the highest-impact, lowest-effort findings. This is <strong>passive</strong> discovery of data that is already public.</p>
     <aside class="callout callout--stop"><svg class="icon" aria-hidden="true"><use href="#ic-stop"/></svg><div><p class="callout__t">A secret is evidence of exposure, not permission to use it</p><p>Never log in, call privileged APIs, enumerate accessible data, or test a key against a live service unless the program <strong>explicitly</strong> authorizes it. If it does, verify only non-destructively (for example a call that returns the token's own metadata) and stop after that harmless positive. When unsure, report the exposure and let the program validate it. Preserve a small redacted excerpt, the source URL, a timestamp and a fingerprint.</p></div></aside>
     <p><strong>What to hunt:</strong> leaked credentials, API keys and tokens, public repositories (GitHub/GitLab, including commit history and forks), source code, configuration and <code>.env</code> files, CI/CD and deployment references, secrets in JavaScript, backup files, cloud-storage references (S3/GCS/Azure Blob), and developer information useful for later authentication testing.</p>
-    <div class="tbl"><table>
+    <div class="tbl" data-tools="recon-secrets" data-title="exposure tools"><table>
       <thead><tr><th>Tool / source</th><th>Use</th></tr></thead>
       <tbody>
-        <tr><td>GitHub / GitLab code search</td><td>Exact organization domains, repository names, distinctive internal hostnames, project and developer terms</td></tr>
-        <tr><td><a href="https://github.com/trufflesecurity/trufflehog">TruffleHog</a></td><td>Secret scanning across repos and filesystems; verified mode cuts noise</td></tr>
-        <tr><td><a href="https://github.com/gitleaks/gitleaks">Gitleaks</a></td><td>History-aware secret detection in git repositories</td></tr>
-        <tr><td><a href="https://github.com/obheda12/GitDorker">GitDorker</a></td><td>Automated GitHub dork queries (candidates only)</td></tr>
-        <tr><td><a href="https://github.com/m4ll0k/SecretFinder">SecretFinder</a></td><td>Regex secret hunting in JavaScript files</td></tr>
-        <tr><td>Google / Bing dorks</td><td>Indexed sensitive files; run in a browser, read-only</td></tr>
-        <tr><td><a href="https://haveibeenpwned.com/">Have I Been Pwned</a></td><td>Breach awareness, only for addresses I own or am authorized to check</td></tr>
+        <tr data-tool="tool-codesearch"><td>GitHub / GitLab code search</td><td>Exact organization domains, repository names, distinctive internal hostnames, project and developer terms</td></tr>
+        <tr data-tool="tool-trufflehog"><td><a href="https://github.com/trufflesecurity/trufflehog">TruffleHog</a></td><td>Secret scanning across repos and filesystems; verified mode cuts noise</td></tr>
+        <tr data-tool="tool-gitleaks"><td><a href="https://github.com/gitleaks/gitleaks">Gitleaks</a></td><td>History-aware secret detection in git repositories</td></tr>
+        <tr data-tool="tool-gitdorker"><td><a href="https://github.com/obheda12/GitDorker">GitDorker</a></td><td>Automated GitHub dork queries (candidates only)</td></tr>
+        <tr data-tool="tool-secretfinder"><td><a href="https://github.com/m4ll0k/SecretFinder">SecretFinder</a></td><td>Regex secret hunting in JavaScript files</td></tr>
+        <tr data-tool="tool-dorks"><td>Google / Bing dorks</td><td>Indexed sensitive files; run in a browser, read-only</td></tr>
+        <tr data-tool="tool-hibp"><td><a href="https://haveibeenpwned.com/">Have I Been Pwned</a></td><td>Breach awareness, only for addresses I own or am authorized to check</td></tr>
       </tbody>
     </table></div>
-<pre data-lang="bash"><code># TruffleHog against a public org / a specific public repo (reads public data only)
+    <div class="tool-details">
+      <div class="tool-detail" id="tool-codesearch">
+        <p>Search for strings that only the target would use: internal hostnames, project codenames, the organization name next to words like <code>password</code> or <code>token</code>. Read commit history and forks too; secrets often survive there after being removed.</p>
+<pre data-lang="text" data-title="GitHub code search queries"><code>org:example-org "example.com" password
+"internal.example.com"
+org:example-org path:.env
+org:example-org path:*.yml "secret"
+org:example-org "BEGIN RSA PRIVATE KEY"</code></pre>
+<pre data-lang="bash"><code># Same search from the terminal with the GitHub CLI
+gh search code '"internal.example.com"' --limit 100 --json repository,path,url</code></pre>
+      </div>
+      <div class="tool-detail" id="tool-trufflehog">
+        <p>Scans repositories (with full history), organizations and local folders for credential patterns, with hundreds of detectors.</p>
+<pre data-lang="bash"><code># A public org or a specific public repo
 trufflehog github --org=example-org --only-verified
 trufflehog git https://github.com/example-org/example-repo --only-verified
 
-# Gitleaks on a cloned repository you are authorized to inspect (history-aware, redacted output)
+# Detection only: no credential checks against provider APIs
+trufflehog git https://github.com/example-org/example-repo --no-verification
+
+# Downloaded JavaScript or other local files
+trufflehog filesystem ./js/ --no-verification</code></pre>
+        <aside class="callout callout--warn"><svg class="icon" aria-hidden="true"><use href="#ic-warn"/></svg><div><p class="callout__t">Verification uses the credential</p><p><code>--only-verified</code> cuts noise, but it works by calling the provider's API with each secret it finds. Check that the program allows this kind of validation; otherwise run with <code>--no-verification</code> and report the exposure.</p></div></aside>
+      </div>
+      <div class="tool-detail" id="tool-gitleaks">
+        <p>History-aware secret detection for a cloned repository or a folder. Use <code>--redact</code> so secrets never land in your terminal or report files in full.</p>
+<pre data-lang="bash"><code># Older CLI: a cloned repository you are authorized to inspect
 gitleaks detect --source ./example-repo --redact -v --report-format json --report-path gitleaks.json
 
-# SecretFinder on a single first-party JavaScript file
-python3 SecretFinder.py -i https://app.example.com/main.js -o cli</code></pre>
-    <aside class="callout callout--flag"><svg class="icon" aria-hidden="true"><use href="#ic-flag"/></svg><div><p class="callout__t">Verify flags</p><p>The Gitleaks CLI changed: newer releases add <code>gitleaks git</code> / <code>gitleaks dir</code>, and <code>detect</code> is the older form. Confirm with <code>gitleaks --help</code>. <a href="#appendix-flags">Details</a>.</p></div></aside>
-    <p><strong>Search-engine dorks</strong> (use conservatively; results may be stale or unrelated, and never retrieve sensitive records):</p>
+# Newer CLI
+gitleaks git ./example-repo --redact -v --report-format json --report-path gitleaks.json
+gitleaks dir ./js --redact -v</code></pre>
+        <aside class="callout callout--flag"><svg class="icon" aria-hidden="true"><use href="#ic-flag"/></svg><div><p class="callout__t">Verify flags</p><p>The Gitleaks CLI changed: newer releases add <code>gitleaks git</code> / <code>gitleaks dir</code>, and <code>detect</code> is the older form. Confirm with <code>gitleaks --help</code>. <a href="#appendix-flags">Details</a>.</p></div></aside>
+      </div>
+      <div class="tool-detail" id="tool-gitdorker">
+        <p>Runs a list of GitHub dorks for a domain or organization using your API tokens. Every hit is a lead to read by hand.</p>
+<pre data-lang="bash"><code># tokens.txt: one GitHub personal access token per line (public search needs no scopes)
+python3 GitDorker.py -tf tokens.txt -q example.com -d Dorks/alldorksv3 -o recon/gitdorker</code></pre>
+        <p class="mono" style="font-size:12.5px;color:var(--muted)">Dork file names and output options differ between forks <a class="flag" href="#appendix-flags">verify</a></p>
+      </div>
+      <div class="tool-detail" id="tool-secretfinder">
+        <p>Regex-based search for API keys, tokens and credentials in JavaScript, either one file or every script linked from a page.</p>
+<pre data-lang="bash"><code># One first-party JavaScript file
+python3 SecretFinder.py -i https://app.example.com/main.js -o cli
+
+# Every script linked from a page (-e), HTML report
+python3 SecretFinder.py -i https://app.example.com -e -o recon/secretfinder.html</code></pre>
+        <p>Public client identifiers and publishable keys are not necessarily secrets. Check what the key can actually do before calling it a finding.</p>
+      </div>
+      <div class="tool-detail" id="tool-dorks">
+        <p>Search engines index files nobody meant to publish. Use dorks conservatively: results may be stale or unrelated, and never retrieve sensitive records.</p>
 <pre data-lang="text" data-title="dorks"><code>site:example.com ext:env | ext:ini | ext:log | ext:bak | ext:old | ext:sql
 site:example.com filetype:env
 site:example.com intitle:"index of"
@@ -426,6 +519,16 @@ site:example.com inurl:wp-config | inurl:.git
 site:github.com "example.com"
 "example.com" site:pastebin.com
 "example.com" site:s3.amazonaws.com</code></pre>
+      </div>
+      <div class="tool-detail" id="tool-hibp">
+        <p>Shows which known breaches an email address or domain appears in. Domain-wide search requires proving you control the domain.</p>
+        <ul class="list">
+          <li>Only check addresses you own, or a domain you have verified.</li>
+          <li>Never look up individual employees of the target without a legitimate basis.</li>
+          <li>Never use breach data to try passwords against the target.</li>
+        </ul>
+      </div>
+    </div>
     <ul class="checklist" data-key="recon-secrets" data-title="exposure recon">
       <li>Search GitHub/GitLab for the organization, domain and internal hostnames; review commit history and forks where relevant.</li>
       <li>Scan public repos with TruffleHog/Gitleaks (verified mode first to cut false positives).</li>
@@ -452,18 +555,18 @@ site:github.com "example.com"
     <h3 id="sub-passive"><span class="n">2.1</span>Passive enumeration</h3>
     <p><strong>Strength:</strong> no traffic to the target, broad coverage, good for forgotten and legacy assets. <strong>Limitation:</strong> it only finds what has been publicly recorded somewhere, and source data can be stale, misattributed or third party.</p>
     <p><strong>Core sources:</strong> threat-intelligence passive DNS (VirusTotal), relationship graphs (VirusTotal Graph), internet-wide scan and certificate data (Censys) and Certificate Transparency logs (crt.sh). Each one sees a different slice of the internet, so use all of them.</p>
-    <div class="tbl"><table>
+    <div class="tbl" data-tools="sub-passive-tools" data-title="passive sources"><table>
       <thead><tr><th>Source</th><th>What it gives</th><th>Access / limitation</th></tr></thead>
       <tbody>
-        <tr><td><a href="https://www.virustotal.com/">VirusTotal</a></td><td>Passive DNS: subdomains and historical resolutions observed by VT's crawlers, URL scans and file sandboxes</td><td>Free API key; public API is limited to 4 req/min and 500 req/day. Data can be old or include decommissioned hosts</td></tr>
-        <tr><td><a href="https://www.virustotal.com/graph/">VirusTotal Graph</a></td><td>Visual pivoting between domains, subdomains, IPs, certificates and siblings</td><td>Web UI with a free community account. Graphs saved on free accounts may be <strong>publicly visible</strong></td></tr>
-        <tr><td><a href="https://search.censys.io/">Censys</a></td><td>Hosts and certificates from internet-wide scans, including names on non-standard ports</td><td>Free account with monthly query credits; API ID and secret are needed for the CLI</td></tr>
-        <tr><td><a href="https://crt.sh/">crt.sh</a></td><td>Every name in logged TLS certificates (Certificate Transparency)</td><td>No key needed. Includes expired, wildcard, typo and third-party names; slow or times out under load</td></tr>
+        <tr data-tool="tool-vt"><td><a href="https://www.virustotal.com/">VirusTotal</a></td><td>Passive DNS: subdomains and historical resolutions observed by VT's crawlers, URL scans and file sandboxes</td><td>Free API key; public API is limited to 4 req/min and 500 req/day. Data can be old or include decommissioned hosts</td></tr>
+        <tr data-tool="tool-vtgraph"><td><a href="https://www.virustotal.com/graph/">VirusTotal Graph</a></td><td>Visual pivoting between domains, subdomains, IPs, certificates and siblings</td><td>Web UI with a free community account. Graphs saved on free accounts may be <strong>publicly visible</strong></td></tr>
+        <tr data-tool="tool-censys"><td><a href="https://search.censys.io/">Censys</a></td><td>Hosts and certificates from internet-wide scans, including names on non-standard ports</td><td>Free account with monthly query credits; API ID and secret are needed for the CLI</td></tr>
+        <tr data-tool="tool-crtsh"><td><a href="https://crt.sh/">crt.sh</a></td><td>Every name in logged TLS certificates (Certificate Transparency)</td><td>No key needed. Includes expired, wildcard, typo and third-party names; slow or times out under load</td></tr>
       </tbody>
     </table></div>
-
-    <h4 id="sub-vt">VirusTotal</h4>
-    <p>Browse <code>https://www.virustotal.com/gui/domain/example.com/relations</code> for a quick look, or pull the full list through API v3. The API returns 40 results per page, so follow <code>links.next</code> until it runs out.</p>
+    <div class="tool-details">
+      <div class="tool-detail" id="tool-vt">
+        <p>Browse <code>https://www.virustotal.com/gui/domain/example.com/relations</code> for a quick look, or pull the full list through API v3. The API returns 40 results per page, so follow <code>links.next</code> until it runs out.</p>
 <pre data-lang="bash" data-title="virustotal"><code># export VT_API_KEY=... (Profile → API key)
 url="https://www.virustotal.com/api/v3/domains/example.com/subdomains?limit=40"
 while [ -n "$url" ]; do
@@ -477,23 +580,23 @@ done | sort -u &gt; recon/passive/virustotal.txt
 curl -s -H "x-apikey: $VT_API_KEY" \
   "https://www.virustotal.com/api/v3/domains/example.com/resolutions?limit=40" \
   | jq -r '.data[].attributes.ip_address' | sort -u &gt; recon/passive/vt-ips.txt</code></pre>
-
-    <h4 id="sub-vtgraph">VirusTotal Graph</h4>
-    <p>The graph is the best way to <strong>see</strong> how an organization's infrastructure hangs together, and to find hosts that never appear under the obvious apex.</p>
-    <ol class="list">
-      <li>Open <a href="https://www.virustotal.com/graph/">virustotal.com/graph</a>, sign in, and add <code>example.com</code> as the first node.</li>
-      <li>Expand the node's relationships: <strong>subdomains</strong>, <strong>resolutions</strong> (IPs), <strong>siblings</strong> and <strong>historical SSL certificates</strong>.</li>
-      <li>Pivot on shared IPs and certificates. Hostnames clustered on the same IP or certificate often belong to the same environment, such as a staging cluster or a legacy data center.</li>
-      <li>Copy new hostnames into <code>recon/passive/vt-graph.txt</code> with a note on the pivot path that led to each one.</li>
-    </ol>
+      </div>
+      <div class="tool-detail" id="tool-vtgraph">
+        <p>The graph is the best way to <strong>see</strong> how an organization's infrastructure hangs together, and to find hosts that never appear under the obvious apex.</p>
+        <ol class="list">
+          <li>Open <a href="https://www.virustotal.com/graph/">virustotal.com/graph</a>, sign in, and add <code>example.com</code> as the first node.</li>
+          <li>Expand the node's relationships: <strong>subdomains</strong>, <strong>resolutions</strong> (IPs), <strong>siblings</strong> and <strong>historical SSL certificates</strong>.</li>
+          <li>Pivot on shared IPs and certificates. Hostnames clustered on the same IP or certificate often belong to the same environment, such as a staging cluster or a legacy data center.</li>
+          <li>Copy new hostnames into <code>recon/passive/vt-graph.txt</code> with a note on the pivot path that led to each one.</li>
+        </ol>
 <pre data-lang="bash" data-title="graph pivot via API"><code># Same pivot from the command line: every hostname VT has seen on one IP
 curl -s -H "x-apikey: $VT_API_KEY" \
   "https://www.virustotal.com/api/v3/ip_addresses/203.0.113.10/resolutions?limit=40" \
   | jq -r '.data[].attributes.host_name' | sort -u</code></pre>
-    <aside class="callout callout--warn"><svg class="icon" aria-hidden="true"><use href="#ic-warn"/></svg><div><p class="callout__t">Shared IPs are not shared ownership</p><p>CDNs, cloud load balancers and shared hosting put unrelated tenants on one IP. Treat every pivoted name as a <strong>lead</strong> and confirm scope before you touch it. Don't save graphs that expose unreported research on a public account.</p></div></aside>
-
-    <h4 id="sub-censys">Censys</h4>
-    <p>Use the web UI first (<code>dns.names: example.com</code> on hosts, <code>names: example.com</code> on certificates), then script it with the official CLI.</p>
+        <aside class="callout callout--warn"><svg class="icon" aria-hidden="true"><use href="#ic-warn"/></svg><div><p class="callout__t">Shared IPs are not shared ownership</p><p>CDNs, cloud load balancers and shared hosting put unrelated tenants on one IP. Treat every pivoted name as a <strong>lead</strong> and confirm scope before you touch it. Don't save graphs that expose unreported research on a public account.</p></div></aside>
+      </div>
+      <div class="tool-detail" id="tool-censys">
+        <p>Use the web UI first (<code>dns.names: example.com</code> on hosts, <code>names: example.com</code> on certificates), then script it with the official CLI.</p>
 <pre data-lang="bash" data-title="censys"><code># pip install censys &amp;&amp; censys config   (API ID + secret from your account page)
 
 # Certificates that contain the domain → every SAN name
@@ -505,10 +608,10 @@ censys search 'names: example.com' --index-type certificates --pages 5 \
 censys search 'dns.names: example.com' --index-type hosts --pages 5 \
   | jq -r '.[].dns.names[]?' | grep -E '(^|\.)example\.com$' \
   | sort -u &gt; recon/passive/censys-hosts.txt</code></pre>
-    <p class="mono" style="font-size:12.5px;color:var(--muted)">Censys is migrating from Search v2 to the Censys Platform: check the query syntax and CLI against your account's current API <a class="flag" href="#appendix-flags">verify</a></p>
-
-    <h4 id="sub-crtsh">crt.sh</h4>
-    <p>Certificate Transparency is the highest-yield free source (see <a href="#sub-ct">2.2</a>). <code>%25</code> is a URL-encoded <code>%</code> wildcard.</p>
+        <p class="mono" style="font-size:12.5px;color:var(--muted)">Censys is migrating from Search v2 to the Censys Platform: check the query syntax and CLI against your account's current API <a class="flag" href="#appendix-flags">verify</a></p>
+      </div>
+      <div class="tool-detail" id="tool-crtsh">
+        <p>Certificate Transparency is the highest-yield free source (see <a href="#sub-ct">2.2</a>). <code>%25</code> is a URL-encoded <code>%</code> wildcard.</p>
 <pre data-lang="bash" data-title="crt.sh"><code># Every name ever logged: strip "*.", lowercase, scope and dedupe
 curl -s --retry 3 --max-time 90 "https://crt.sh/?q=%25.example.com&amp;output=json" \
   | jq -r '.[].name_value' | sed 's/^\*\.//' | tr '[:upper:]' '[:lower:]' \
@@ -520,7 +623,8 @@ curl -s "https://crt.sh/?q=%25.example.com&amp;output=json&amp;exclude=expired" 
 
 # Pivot on the certificate Organization field to find other root domains (confirm ownership!)
 curl -s "https://crt.sh/?O=Example%20Inc&amp;output=json" | jq -r '.[].common_name' | sort -u</code></pre>
-
+      </div>
+    </div>
     <p><strong>Also worth a pass:</strong> <a href="https://securitytrails.com/">SecurityTrails</a>, <a href="https://www.shodan.io/">Shodan</a>, <a href="https://chaos.projectdiscovery.io/">Chaos</a>, <a href="https://github.com/tomnomnom/assetfinder">Assetfinder</a>, <a href="https://github.com/Findomain/Findomain">Findomain</a>, search engines and public code. Their coverage, freshness and query limits vary.</p>
     <ul class="checklist" data-key="sub-passive" data-title="passive enumeration">
       <li>Query <strong>all four</strong> core sources; coverage differs significantly between them.</li>
@@ -540,19 +644,19 @@ curl -s "https://crt.sh/?O=Example%20Inc&amp;output=json" | jq -r '.[].common_na
 
     <h3 id="sub-active"><span class="n">2.3</span>Active enumeration &amp; DNS brute force</h3>
     <p><strong>Why:</strong> it finds hosts that were never publicly recorded. <strong>Caution:</strong> it sends DNS traffic. Run it only if the program permits active DNS discovery, use trusted resolvers at conservative rates, and do no recursive exploration beyond scope.</p>
-    <div class="tbl"><table>
+    <div class="tbl" data-tools="sub-active-tools" data-title="active tools"><table>
       <thead><tr><th>Tool</th><th>Technique</th><th>Traffic it generates</th></tr></thead>
       <tbody>
-        <tr><td><a href="https://github.com/projectdiscovery/subfinder">Subfinder</a></td><td>Aggregates dozens of sources, then optionally resolves results (<code>-active</code>) and removes wildcards (<code>-nW</code>)</td><td>DNS lookups through your resolvers, only when resolving</td></tr>
-        <tr><td><a href="https://github.com/OJ/gobuster">Gobuster</a></td><td><code>dns</code> mode: wordlist brute force. <code>vhost</code> mode: Host-header guessing</td><td>One DNS query (or HTTP request) per word</td></tr>
-        <tr><td><a href="https://github.com/owasp-amass/amass">Amass</a> (active)</td><td>Brute force, name alterations, zone-transfer attempts, certificate grabbing from live hosts</td><td>DNS queries plus TLS connections to target hosts</td></tr>
-        <tr><td><a href="https://github.com/ffuf/ffuf">ffuf</a></td><td>HTTP-based discovery: <code>FUZZ.example.com</code> in the URL, or in the Host header</td><td>DNS plus an HTTP request for every resolving name</td></tr>
+        <tr data-tool="tool-subfinder"><td><a href="https://github.com/projectdiscovery/subfinder">Subfinder</a></td><td>Aggregates dozens of sources, then optionally resolves results (<code>-active</code>) and removes wildcards (<code>-nW</code>)</td><td>DNS lookups through your resolvers, only when resolving</td></tr>
+        <tr data-tool="tool-gobuster"><td><a href="https://github.com/OJ/gobuster">Gobuster</a></td><td><code>dns</code> mode: wordlist brute force. <code>vhost</code> mode: Host-header guessing</td><td>One DNS query (or HTTP request) per word</td></tr>
+        <tr data-tool="tool-amass"><td><a href="https://github.com/owasp-amass/amass">Amass</a> (active)</td><td>Brute force, name alterations, zone-transfer attempts, certificate grabbing from live hosts</td><td>DNS queries plus TLS connections to target hosts</td></tr>
+        <tr data-tool="tool-ffuf"><td><a href="https://github.com/ffuf/ffuf">ffuf</a></td><td>HTTP-based discovery: <code>FUZZ.example.com</code> in the URL, or in the Host header</td><td>DNS plus an HTTP request for every resolving name</td></tr>
       </tbody>
     </table></div>
     <p><strong>Wordlists:</strong> the <code>Discovery/DNS</code> lists in <a href="https://github.com/danielmiessler/SecLists">SecLists</a> (for example <code>subdomains-top1million-20000.txt</code>) and <a href="https://github.com/n0kovo/n0kovo_subdomains">n0kovo_subdomains</a>. Prefer a curated list appropriate to the organization.</p>
     <p><strong>Resolvers first:</strong> build a clean <code>resolvers.txt</code> with <a href="https://github.com/vortexau/dnsvalidator">dnsvalidator</a> or a known-good list. Bad resolvers produce false positives at scale.</p>
-
-    <h4 id="sub-subfinder">Subfinder</h4>
+    <div class="tool-details">
+      <div class="tool-detail" id="tool-subfinder">
 <pre data-lang="bash" data-title="subfinder"><code># Provider API keys (VirusTotal, Censys, SecurityTrails, Shodan, GitHub, PDCP) go in
 # ~/.config/subfinder/provider-config.yaml — they expand coverage considerably.
 
@@ -565,8 +669,8 @@ subfinder -d example.com -all -active -nW -ip -rL resolvers.txt -silent \
 
 # Many root domains, JSON lines with the source of every hit (provenance)
 subfinder -dL roots.txt -all -oJ -cs -silent -o recon/active/subfinder.jsonl</code></pre>
-
-    <h4 id="sub-gobuster">Gobuster</h4>
+      </div>
+      <div class="tool-detail" id="tool-gobuster">
 <pre data-lang="bash" data-title="gobuster"><code># DNS brute force against one resolver, moderate threads
 gobuster dns --domain example.com --wordlist wordlist.txt \
   --resolver 1.1.1.1:53 --threads 20 --output recon/active/gobuster-dns.raw
@@ -579,19 +683,19 @@ awk '/Found:/{print $2}' recon/active/gobuster-dns.raw | sort -u &gt; recon/acti
 # Virtual hosts on an approved server (see 2.5)
 gobuster vhost --url https://app.example.com --wordlist vhosts.txt --append-domain \
   --threads 10 --delay 200ms --output recon/active/gobuster-vhost.txt</code></pre>
-    <p class="mono" style="font-size:12.5px;color:var(--muted)">Gobuster renamed several short flags in v3.7; the long flags shown here work in both versions <a class="flag" href="#appendix-flags">verify</a></p>
-
-    <h4 id="sub-amass">Amass</h4>
+        <p class="mono" style="font-size:12.5px;color:var(--muted)">Gobuster renamed several short flags in v3.7; the long flags shown here work in both versions <a class="flag" href="#appendix-flags">verify</a></p>
+      </div>
+      <div class="tool-detail" id="tool-amass">
 <pre data-lang="bash" data-title="amass"><code># Active enumeration: brute force + certificate grabbing + zone-transfer attempts
 amass enum -active -brute -w wordlist.txt -d example.com \
   -rf resolvers.txt -dns-qps 100 -timeout 60
 
 # v4+ stores results in its graph database; export the discovered names
 amass subs -names -d example.com &gt; recon/active/amass-active.txt</code></pre>
-    <p class="mono" style="font-size:12.5px;color:var(--muted)">Amass's CLI changed in v4 and again in v5: confirm the flags with <code>amass enum -h</code> <a class="flag" href="#appendix-flags">verify</a></p>
-
-    <h4 id="sub-ffuf">ffuf</h4>
-    <p>ffuf only finds names that <strong>resolve and answer HTTP</strong>. That makes it a good complement to pure DNS brute force, because it skips straight to reachable web apps.</p>
+        <p class="mono" style="font-size:12.5px;color:var(--muted)">Amass's CLI changed in v4 and again in v5: confirm the flags with <code>amass enum -h</code> <a class="flag" href="#appendix-flags">verify</a></p>
+      </div>
+      <div class="tool-detail" id="tool-ffuf">
+        <p>ffuf only finds names that <strong>resolve and answer HTTP</strong>. That makes it a good complement to pure DNS brute force, because it skips straight to reachable web apps.</p>
 <pre data-lang="bash" data-title="ffuf"><code># Subdomain in the URL: unresolvable names error out silently, live ones are reported
 ffuf -u https://FUZZ.example.com/ -w wordlist.txt \
   -t 20 -rate 20 -mc all -ac -of json -o recon/active/ffuf-sub.json
@@ -603,6 +707,8 @@ jq -r '.results[].url' recon/active/ffuf-sub.json \
 # Host-header mode for names that exist only on a shared server (see 2.5)
 ffuf -u https://app.example.com/ -H "Host: FUZZ.example.com" -w vhosts.txt \
   -rate 2 -mc all -fs 0 -ac</code></pre>
+      </div>
+    </div>
     <p><strong>High-volume alternative:</strong> for very large wordlists, <a href="https://github.com/d3mondev/puredns">puredns</a> (MassDNS-based, with built-in wildcard filtering) is much faster: <code>puredns bruteforce wordlist.txt example.com -r resolvers.txt --write recon/active/puredns.txt</code>. Use it only where the program tolerates the query rate.</p>
     <ul class="checklist" data-key="sub-active" data-title="active enumeration">
       <li>Confirm that DNS brute force and virtual-host probing are permitted.</li>
@@ -708,23 +814,44 @@ grep -E 'admin|internal|staging|dev|test|uat|api|git|jenkins|jira|vpn|legacy|old
 
     <h3 id="surf-ports"><span class="n">3.1</span>Port &amp; service discovery</h3>
     <p>Web bugs hide on non-standard ports, and exposed admin, database or management services are high impact. Port scans may be restricted and can affect fragile systems, so start with a small common-port set at low rates on listed hosts only. Avoid UDP and broad ranges unless the policy permits them.</p>
-    <div class="tbl"><table>
+    <div class="tbl" data-tools="surf-ports" data-title="port scanners"><table>
       <thead><tr><th>Tool</th><th>Use</th></tr></thead>
       <tbody>
-        <tr><td><a href="https://github.com/projectdiscovery/naabu">naabu</a></td><td>Fast SYN/CONNECT port discovery</td></tr>
-        <tr><td><a href="https://nmap.org/">Nmap</a></td><td>Service/version detection and NSE scripts</td></tr>
-        <tr><td><a href="https://github.com/RustScan/RustScan">RustScan</a></td><td>Very fast port sweep that hands off to Nmap</td></tr>
+        <tr data-tool="tool-naabu"><td><a href="https://github.com/projectdiscovery/naabu">naabu</a></td><td>Fast SYN/CONNECT port discovery</td></tr>
+        <tr data-tool="tool-nmap-ports"><td><a href="https://nmap.org/">Nmap</a></td><td>Service/version detection and NSE scripts</td></tr>
+        <tr data-tool="tool-rustscan"><td><a href="https://github.com/RustScan/RustScan">RustScan</a></td><td>Very fast port sweep that hands off to Nmap</td></tr>
       </tbody>
     </table></div>
+    <div class="tool-details">
+      <div class="tool-detail" id="tool-naabu">
+        <p>Finds open ports quickly across many hosts. Use it to decide <em>where</em> to look, then hand the open ports to Nmap or httpx.</p>
 <pre data-lang="bash"><code># Top ports at a low rate on reviewed in-scope hostnames (not every shared IP)
 naabu -list recon/merged/resolved.txt -top-ports 100 -rate 50 -silent -o ports/naabu.txt
+
+# Specific ports on one host
+naabu -host app.example.com -p 80,443,8080,8443,9000 -rate 50
+
+# Feed open ports straight into httpx to find web services on odd ports
+naabu -list recon/merged/resolved.txt -top-ports 100 -rate 50 -silent \
+  | httpx -silent -status-code -title</code></pre>
+      </div>
+      <div class="tool-detail" id="tool-nmap-ports">
+        <p>The reference tool for service and version detection. Run it on ports you already know are open rather than sweeping large ranges.</p>
+<pre data-lang="bash"><code># Top 100 ports with version detection, low timing
 nmap -sV -Pn -T2 --top-ports 100 -iL in-scope-hosts.txt -oA ports/nmap
 
-# Deeper service detection on confirmed-open ports (default NSE scripts — only where permitted)
-nmap -sV -sC -Pn -iL &lt;(cut -d: -f1 ports/naabu.txt | sort -u) -oA ports/nmap_deep
+# Deeper detection on hosts naabu found open (default NSE scripts: only where permitted)
+nmap -sV -sC -Pn -iL &lt;(cut -d: -f1 ports/naabu.txt | sort -u) -oA ports/nmap_deep</code></pre>
+      </div>
+      <div class="tool-detail" id="tool-rustscan">
+        <p>Sweeps all ports very fast, then passes the open ones to Nmap. It is aggressive by default, so slow it down with a smaller batch size.</p>
+<pre data-lang="bash"><code># RustScan → Nmap hand-off (everything after -- goes to Nmap)
+rustscan -a app.example.com --ulimit 1000 -- -sV -T2
 
-# RustScan → Nmap hand-off
-rustscan -a app.example.com --ulimit 1000 -- -sV -T2</code></pre>
+# Gentler: smaller batches and a longer timeout
+rustscan -a app.example.com -b 500 -t 2000 -- -sV -T2</code></pre>
+      </div>
+    </div>
     <ul class="checklist" data-key="surf-ports" data-title="ports &amp; services">
       <li>Check the program before any non-web port scanning.</li>
       <li>Scan beyond 80/443 (8080, 8443, 3000, 5000, 9000 and similar), top ports first, then targeted ranges based on scope.</li>
@@ -742,34 +869,79 @@ httpx -l recon/merged/live.txt -silent -screenshot -srd screenshots/</code></pre
 
     <h3 id="surf-urls"><span class="n">3.3</span>URL &amp; historical endpoint collection</h3>
     <p>Collect historical URLs (passive) and current crawl results (active) <strong>separately</strong>. Use low crawl depth and concurrency.</p>
-    <div class="tbl"><table>
+    <div class="tbl" data-tools="surf-urls" data-title="URL collection tools"><table>
       <thead><tr><th>Tool</th><th>Role</th></tr></thead>
       <tbody>
-        <tr><td><a href="https://github.com/lc/gau">gau</a></td><td>Known URLs from Wayback, Common Crawl, OTX and URLScan</td></tr>
-        <tr><td><a href="https://github.com/tomnomnom/waybackurls">waybackurls</a></td><td>Wayback Machine URLs</td></tr>
-        <tr><td><a href="https://github.com/xnl-h4ck3r/waymore">waymore</a></td><td>Deeper historical URL and response retrieval</td></tr>
-        <tr><td><a href="https://github.com/projectdiscovery/katana">Katana</a></td><td>Modern JS-aware (optionally headless) crawler</td></tr>
-        <tr><td><a href="https://github.com/jaeles-project/gospider">gospider</a> · <a href="https://github.com/hakluke/hakrawler">hakrawler</a></td><td>Fast crawlers with JS link parsing</td></tr>
-        <tr><td><a href="https://github.com/s0md3v/uro">uro</a></td><td>Collapses near-duplicate URLs to unique parameterized endpoints</td></tr>
+        <tr data-tool="tool-gau"><td><a href="https://github.com/lc/gau">gau</a></td><td>Known URLs from Wayback, Common Crawl, OTX and URLScan</td></tr>
+        <tr data-tool="tool-waybackurls"><td><a href="https://github.com/tomnomnom/waybackurls">waybackurls</a></td><td>Wayback Machine URLs</td></tr>
+        <tr data-tool="tool-waymore"><td><a href="https://github.com/xnl-h4ck3r/waymore">waymore</a></td><td>Deeper historical URL and response retrieval</td></tr>
+        <tr data-tool="tool-katana"><td><a href="https://github.com/projectdiscovery/katana">Katana</a></td><td>Modern JS-aware (optionally headless) crawler</td></tr>
+        <tr data-tool="tool-gospider"><td><a href="https://github.com/jaeles-project/gospider">gospider</a></td><td>Fast crawler with JS link parsing and third-party URL sources</td></tr>
+        <tr data-tool="tool-hakrawler"><td><a href="https://github.com/hakluke/hakrawler">hakrawler</a></td><td>Simple, fast crawler that reads targets from stdin</td></tr>
+        <tr data-tool="tool-uro"><td><a href="https://github.com/s0md3v/uro">uro</a></td><td>Collapses near-duplicate URLs to unique parameterized endpoints</td></tr>
       </tbody>
     </table></div>
-<pre data-lang="bash"><code># Historical URLs — passive, no traffic to the target
+    <div class="tool-details">
+      <div class="tool-detail" id="tool-gau">
+        <p>Pulls every URL that public archives have recorded for a domain. Passive: no traffic reaches the target.</p>
+<pre data-lang="bash"><code># All known URLs, including subdomains
 gau --subs example.com &gt; urls/raw/gau.txt
-waybackurls example.com &gt; urls/raw/wayback.txt
+
+# Skip static assets and choose providers
+gau --subs --blacklist png,jpg,gif,svg,css,woff,woff2 \
+  --providers wayback,commoncrawl,otx,urlscan example.com &gt; urls/raw/gau.txt</code></pre>
+      </div>
+      <div class="tool-detail" id="tool-waybackurls">
+        <p>Wayback Machine URLs only. Quick, and a good cross-check against gau.</p>
+<pre data-lang="bash"><code>waybackurls example.com &gt; urls/raw/wayback.txt
+
+# Apex only, no subdomains
+echo example.com | waybackurls -no-subs</code></pre>
+      </div>
+      <div class="tool-detail" id="tool-waymore">
+        <p>Goes deeper than gau and waybackurls, and can also download the archived <em>responses</em>, which often contain old JS files and endpoints that no longer appear on the live site.</p>
+<pre data-lang="bash"><code># URLs only
 waymore -i example.com -mode U -oU urls/raw/waymore.txt
 
-# Active crawling — sends traffic; low depth / concurrency / rate
+# URLs and archived responses
+waymore -i example.com -mode B -oU urls/raw/waymore.txt -oR urls/raw/waymore-responses/</code></pre>
+      </div>
+      <div class="tool-detail" id="tool-katana">
+        <p>Crawls the live application and parses JavaScript for more routes. Active: it sends traffic, so keep depth, concurrency and rate low.</p>
+<pre data-lang="bash"><code># JS-aware crawl with known-files discovery (robots.txt, sitemap.xml)
 katana -list recon/merged/live.txt -d 3 -jc -kf all -c 2 -rl 2 -silent -o urls/raw/katana.txt
-gospider -S recon/merged/live.txt -d 2 -c 2 -t 2 --other-source -o urls/raw/gospider
-hakrawler -url https://app.example.com -depth 2 &gt; urls/raw/hakrawler.txt
 
-# Merge + dedupe, then collapse to unique parameterized endpoints
+# Headless browser mode for single-page apps
+katana -u https://app.example.com -hl -d 2 -jc -c 2 -rl 2 -silent</code></pre>
+        <p>Katana's <code>-kf</code> takes a value (for example <code>all</code>). <a class="flag" href="#appendix-flags">verify</a></p>
+      </div>
+      <div class="tool-detail" id="tool-gospider">
+        <p>Crawls live hosts and also pulls URLs from third-party sources while it runs. Active.</p>
+<pre data-lang="bash"><code>gospider -S recon/merged/live.txt -d 2 -c 2 -t 2 --other-source -o urls/raw/gospider</code></pre>
+      </div>
+      <div class="tool-detail" id="tool-hakrawler">
+        <p>A minimal crawler that reads URLs from stdin, which makes it easy to drop into pipelines. Active.</p>
+<pre data-lang="bash"><code># Recent releases: targets on stdin
+echo https://app.example.com | hakrawler -d 2 &gt; urls/raw/hakrawler.txt
+
+# Older releases
+hakrawler -url https://app.example.com -depth 2 &gt; urls/raw/hakrawler.txt</code></pre>
+        <aside class="callout callout--flag"><svg class="icon" aria-hidden="true"><use href="#ic-flag"/></svg><div><p class="callout__t">Verify flags</p><p>The <code>hakrawler -url</code> form appears in one source; recent hakrawler releases read target URLs from stdin. <a href="#appendix-flags">Details</a>.</p></div></aside>
+      </div>
+      <div class="tool-detail" id="tool-uro">
+        <p>Removes near-duplicates (<code>/item?id=1</code>, <code>/item?id=2</code>…) and static noise, leaving one URL per unique endpoint and parameter set.</p>
+<pre data-lang="bash"><code>uro &lt; urls/normalized/all.txt &gt; urls/normalized/uniq_params.txt
+
+# Keep only URLs that have parameters
+uro -i urls/normalized/all.txt -f hasparams -o urls/normalized/params_only.txt</code></pre>
+      </div>
+    </div>
+<pre data-lang="bash"><code># Merge + dedupe, then collapse to unique parameterized endpoints
 cat urls/raw/*.txt | sort -u &gt; urls/normalized/all.txt
 uro &lt; urls/normalized/all.txt &gt; urls/normalized/uniq_params.txt
 
 # Juicy extensions for targeted review
 grep -E '\.(json|xml|config|env|sql|bak|log)' urls/normalized/all.txt</code></pre>
-    <aside class="callout callout--flag"><svg class="icon" aria-hidden="true"><use href="#ic-flag"/></svg><div><p class="callout__t">Verify flags</p><p>The <code>hakrawler -url</code> form appears in one source; recent hakrawler releases read target URLs from stdin. Katana's <code>-kf</code> takes a value (for example <code>all</code>). <a href="#appendix-flags">Details</a>.</p></div></aside>
     <ul class="checklist" data-key="surf-urls" data-title="URL collection">
       <li>Collect historical URLs (finds removed and forgotten endpoints), but test only the <strong>current</strong> approved endpoint.</li>
       <li>Crawl live apps with Katana (JS-aware) for current endpoints.</li>
@@ -802,29 +974,54 @@ arjun -u "https://app.example.com/api/user" -oT urls/arjun_user.txt</code></pre>
 
     <h3 id="surf-js"><span class="n">3.6</span>JavaScript analysis</h3>
     <p>Modern apps leak endpoints, secrets, internal hostnames and feature flags in JavaScript.</p>
-    <div class="tbl"><table>
+    <div class="tbl" data-tools="surf-js" data-title="JavaScript tools"><table>
       <thead><tr><th>Tool</th><th>Use</th></tr></thead>
       <tbody>
-        <tr><td><a href="https://github.com/GerbenJavado/LinkFinder">LinkFinder</a></td><td>Endpoints from a JS file</td></tr>
-        <tr><td><a href="https://github.com/xnl-h4ck3r/xnLinkFinder">xnLinkFinder</a></td><td>Endpoints and parameters across many JS files and pages</td></tr>
-        <tr><td><a href="https://github.com/m4ll0k/SecretFinder">SecretFinder</a></td><td>Secrets and API keys in JS</td></tr>
-        <tr><td><a href="https://github.com/003random/getJS">getJS</a></td><td>Collects JS file URLs</td></tr>
-        <tr><td>Katana <code>-jc</code></td><td>JS crawling/parsing during the crawl</td></tr>
+        <tr data-tool="tool-getjs"><td><a href="https://github.com/003random/getJS">getJS</a></td><td>Collects JS file URLs</td></tr>
+        <tr data-tool="tool-linkfinder"><td><a href="https://github.com/GerbenJavado/LinkFinder">LinkFinder</a></td><td>Endpoints from a JS file</td></tr>
+        <tr data-tool="tool-xnlinkfinder"><td><a href="https://github.com/xnl-h4ck3r/xnLinkFinder">xnLinkFinder</a></td><td>Endpoints and parameters across many JS files and pages</td></tr>
+        <tr data-tool="tool-secretfinder-js"><td><a href="https://github.com/m4ll0k/SecretFinder">SecretFinder</a></td><td>Secrets and API keys in JS</td></tr>
+        <tr data-tool="tool-katana-js"><td>Katana <code>-jc</code></td><td>JS crawling/parsing during the crawl</td></tr>
       </tbody>
     </table></div>
-<pre data-lang="bash"><code># Collect JS URLs
+    <div class="tool-details">
+      <div class="tool-detail" id="tool-getjs">
+        <p>Builds the list of JavaScript files to analyse. Start from URLs you already collected, then add what getJS finds on live pages.</p>
+<pre data-lang="bash"><code># From collected URLs (no new traffic)
 grep -Ei '\.js(\?|$)' urls/normalized/all.txt | sort -u &gt; js/js_urls.txt
-# or
-getJS --input recon/merged/live.txt --complete &gt; js/js_urls.txt
 
-# Endpoints from JS
+# From live pages
+getJS --input recon/merged/live.txt --complete &gt;&gt; js/js_urls.txt
+sort -u -o js/js_urls.txt js/js_urls.txt</code></pre>
+      </div>
+      <div class="tool-detail" id="tool-linkfinder">
+        <p>Extracts endpoints and paths from one JavaScript file. Best for a careful read of a single important bundle.</p>
+<pre data-lang="bash"><code># Print endpoints from one file
 python3 linkfinder.py -i https://app.example.com/main.js -o cli
+
+# HTML report for every script on a page (-d)
+python3 linkfinder.py -i https://app.example.com -d -o js/linkfinder.html</code></pre>
+      </div>
+      <div class="tool-detail" id="tool-xnlinkfinder">
+        <p>Works across many files and pages at once and also collects parameter names, which feed straight into parameter testing (3.5).</p>
+<pre data-lang="bash"><code># Endpoints from a list of JS URLs, scoped to the target domain
 xnLinkFinder -i js/js_urls.txt -o js/endpoints.txt -sf example.com
 
-# Candidate secrets in JS (report, never use)
-while read -r u; do python3 SecretFinder.py -i "$u" -o cli; done &lt; js/js_urls.txt
-
-# Focused text searches over downloaded JS
+# Also save discovered parameter names
+xnLinkFinder -i js/js_urls.txt -sf example.com -o js/endpoints.txt -op js/params.txt</code></pre>
+      </div>
+      <div class="tool-detail" id="tool-secretfinder-js">
+        <p>Runs secret-shaped regexes over each JavaScript file. Every hit is a candidate to report, never a credential to use.</p>
+<pre data-lang="bash"><code># Candidate secrets across all collected JS files
+while read -r u; do python3 SecretFinder.py -i "$u" -o cli; done &lt; js/js_urls.txt</code></pre>
+      </div>
+      <div class="tool-detail" id="tool-katana-js">
+        <p>Katana's <code>-jc</code> flag parses JavaScript during the crawl, so JS-only routes are discovered and followed in the same pass.</p>
+<pre data-lang="bash"><code># Crawl with JS parsing and keep only .js URLs
+katana -list recon/merged/live.txt -d 2 -jc -em js -c 2 -rl 2 -silent &gt; js/katana_js.txt</code></pre>
+      </div>
+    </div>
+<pre data-lang="bash"><code># Focused text searches over downloaded JS
 grep -RhoE 'https?://[^" ]+' js/ | sort -u
 grep -RniE '(api[_-]?key|secret|token|authorization|password|client[_-]?secret)' js/</code></pre>
     <ul class="checklist" data-key="surf-js" data-title="JavaScript analysis">
@@ -899,18 +1096,86 @@ curl -s https://api.example.com/graphql \
     </ol>
 
     <h3 id="v-tools"><span class="n">4.2</span>Testing tools &amp; safe use</h3>
-    <div class="tbl"><table>
+    <div class="tbl" data-tools="v-tools" data-title="testing tools"><table>
       <thead><tr><th>Tool</th><th>Best fit</th><th>Safe-use note</th></tr></thead>
       <tbody>
-        <tr><td><a href="https://portswigger.net/burp">Burp Suite</a> / <a href="https://www.zaproxy.org/">OWASP ZAP</a></td><td>Proxy, Repeater, passive findings, controlled crawling</td><td class="wrap">Set an explicit in-scope allowlist. Disable active scanning unless the program allows it.</td></tr>
-        <tr><td><code>curl</code> / DevTools</td><td>Reproducible single requests; headers, cookies, DOM and JS inspection</td><td class="wrap">Keep cookies and tokens private; use test identities.</td></tr>
-        <tr><td><a href="https://docs.projectdiscovery.io/tools/nuclei/overview">Nuclei</a></td><td>Template checks for known exposures and misconfigurations</td><td class="wrap">Inspect chosen templates, cap rate/concurrency, and manually verify every result.</td></tr>
-        <tr><td><a href="https://github.com/hahwul/dalfox">Dalfox</a></td><td>XSS candidate discovery</td><td class="wrap">Short, reviewed in-scope URL list at a low rate; verify in a controlled browser.</td></tr>
-        <tr><td><a href="https://sqlmap.org/">sqlmap</a></td><td>SQLi validation in labs or explicitly authorized endpoints</td><td class="wrap">Issues many stateful requests. Prefer manual boolean probes. If used: conservative settings (<code>--risk=1 --level=2 --technique=BEU</code>); never dump data, never <code>--os-shell</code>, no broad production scans.</td></tr>
-        <tr><td><a href="https://github.com/ticarpi/jwt_tool">jwt_tool</a></td><td>Inspect and exercise JWT behaviour on a lab/test account</td><td class="wrap">Do not brute-force signing keys or alter other users' tokens.</td></tr>
-        <tr><td><a href="https://retirejs.github.io/retire.js/">Retire.js</a></td><td>Client dependency/version review</td><td class="wrap">A version match is not proof the vulnerable code path is reachable.</td></tr>
+        <tr data-tool="tool-burp"><td><a href="https://portswigger.net/burp">Burp Suite</a> / <a href="https://www.zaproxy.org/">OWASP ZAP</a></td><td>Proxy, Repeater, passive findings, controlled crawling</td><td class="wrap">Set an explicit in-scope allowlist. Disable active scanning unless the program allows it.</td></tr>
+        <tr data-tool="tool-curl"><td><code>curl</code> / DevTools</td><td>Reproducible single requests; headers, cookies, DOM and JS inspection</td><td class="wrap">Keep cookies and tokens private; use test identities.</td></tr>
+        <tr data-tool="tool-nuclei"><td><a href="https://docs.projectdiscovery.io/tools/nuclei/overview">Nuclei</a></td><td>Template checks for known exposures and misconfigurations</td><td class="wrap">Inspect chosen templates, cap rate/concurrency, and manually verify every result.</td></tr>
+        <tr data-tool="tool-dalfox"><td><a href="https://github.com/hahwul/dalfox">Dalfox</a></td><td>XSS candidate discovery</td><td class="wrap">Short, reviewed in-scope URL list at a low rate; verify in a controlled browser.</td></tr>
+        <tr data-tool="tool-sqlmap"><td><a href="https://sqlmap.org/">sqlmap</a></td><td>SQLi validation in labs or explicitly authorized endpoints</td><td class="wrap">Issues many stateful requests. Prefer manual boolean probes. If used: conservative settings (<code>--risk=1 --level=2 --technique=BEU</code>); never dump data, never <code>--os-shell</code>, no broad production scans.</td></tr>
+        <tr data-tool="tool-jwttool"><td><a href="https://github.com/ticarpi/jwt_tool">jwt_tool</a></td><td>Inspect and exercise JWT behaviour on a lab/test account</td><td class="wrap">Do not brute-force signing keys or alter other users' tokens.</td></tr>
+        <tr data-tool="tool-retire-v"><td><a href="https://retirejs.github.io/retire.js/">Retire.js</a></td><td>Client dependency/version review</td><td class="wrap">A version match is not proof the vulnerable code path is reachable.</td></tr>
       </tbody>
     </table></div>
+    <div class="tool-details">
+      <div class="tool-detail" id="tool-burp">
+        <p>The center of manual testing: every request passes through the proxy, so you can replay, modify and compare it.</p>
+        <ol class="list">
+          <li><strong>Scope first:</strong> Target → Scope settings → add only in-scope hosts, and turn on "drop out-of-scope requests" in the proxy.</li>
+          <li>Browse the app with each test account; let the passive scanner annotate the history.</li>
+          <li>Send interesting requests to <strong>Repeater</strong> and change one variable at a time.</li>
+          <li>Leave active scanning off unless the program explicitly allows it.</li>
+        </ol>
+<pre data-lang="bash"><code># ZAP baseline: spider + passive checks only, no attacks
+docker run --rm -t ghcr.io/zaproxy/zaproxy:stable zap-baseline.py -t https://app.example.com</code></pre>
+      </div>
+      <div class="tool-detail" id="tool-curl">
+        <p>One exact, repeatable request: ideal for proving a finding and for the reproduction steps in a report. In DevTools, right-click a request → <strong>Copy as cURL</strong> to start from the real browser request.</p>
+<pre data-lang="bash"><code># Show response headers and body for one authenticated request
+curl -s -i https://app.example.com/api/me -H "Cookie: session=TEST_ACCOUNT_SESSION"
+
+# Same request through Burp, so it lands in the proxy history
+curl -s -i -x http://127.0.0.1:8080 -k https://app.example.com/api/me \
+  -H "Authorization: Bearer TEST_ACCOUNT_TOKEN"</code></pre>
+      </div>
+      <div class="tool-detail" id="tool-nuclei">
+        <p>Runs community templates that check for known exposures, misconfigurations and CVEs. Choose templates deliberately; never run "everything" against production.</p>
+<pre data-lang="bash"><code># See which templates a tag selects before running them
+nuclei -tl -tags exposure,misconfig
+
+# Identification/exposure checks only, low rate
+nuclei -l recon/merged/live.txt -tags exposure,misconfig -severity info,low,medium \
+  -rl 2 -c 2 -jsonl -o nuclei/exposure.jsonl
+
+# One specific template against one host
+nuclei -u https://app.example.com -t http/exposures/configs/git-config.yaml</code></pre>
+      </div>
+      <div class="tool-detail" id="tool-dalfox">
+        <p>Finds reflected parameters and suggests XSS candidates. Its output is a list of leads; prove each one by hand in a browser.</p>
+<pre data-lang="bash"><code># One URL with a parameter, with a delay between requests
+dalfox url "https://app.example.com/search?q=test" --delay 500 --silence
+
+# A short, reviewed list of parameterized URLs
+dalfox file reviewed_params.txt --delay 500 --silence -o xss_candidates.txt</code></pre>
+      </div>
+      <div class="tool-detail" id="tool-sqlmap">
+        <p>Confirms SQL injection on a single parameter you already suspect. Prove the injection exists, then stop: no data extraction.</p>
+<pre data-lang="bash"><code># Conservative validation of one parameter
+sqlmap -u "https://app.example.com/item?id=1" -p id \
+  --risk=1 --level=2 --technique=BEU --batch --delay=1 --threads=1
+
+# From a request saved in Burp (keeps cookies and headers exact)
+sqlmap -r item_request.txt -p id --risk=1 --level=2 --technique=BEU --batch --delay=1</code></pre>
+        <aside class="callout callout--stop"><svg class="icon" aria-hidden="true"><use href="#ic-stop"/></svg><div><p class="callout__t">Never</p><p><code>--dump</code>, <code>--os-shell</code>, <code>--risk=3</code> or crawling (<code>--crawl</code>) against production.</p></div></aside>
+      </div>
+      <div class="tool-detail" id="tool-jwttool">
+        <p>Decodes JWTs and tests how the server validates them (algorithm confusion, <code>none</code>, claim tampering), using your own test account's token.</p>
+<pre data-lang="bash"><code># Decode and inspect header + claims (no traffic)
+python3 jwt_tool.py "$JWT"
+
+# Run the built-in playbook against an endpoint that uses your test token
+python3 jwt_tool.py -t https://app.example.com/api/me \
+  -rh "Authorization: Bearer $JWT" -M pb</code></pre>
+        <p class="mono" style="font-size:12.5px;color:var(--muted)">jwt_tool modes and flags change between releases <a class="flag" href="#appendix-flags">verify</a></p>
+      </div>
+      <div class="tool-detail" id="tool-retire-v">
+        <p>Flags client-side libraries with known vulnerabilities. Use the result to decide what to test manually, not as a finding by itself.</p>
+<pre data-lang="bash"><code># Scan downloaded first-party JavaScript, JSON output
+retire --path ./js/ --outputformat json --outputpath recon/retire.json</code></pre>
+        <p>See the fingerprinting popup in <a href="#recon-fingerprint">1.2</a> for the flag caveat.</p>
+      </div>
+    </div>
     <p>Use a scanner when it answers a <strong>narrow question</strong>, such as a single-parameter reflection check or one selected template, to prioritize manual work. Automated confirmation is never a substitute for controlled reproduction and impact analysis.</p>
 
     <h3 id="v-read"><span class="n">4.3</span>How the entries are structured</h3>

@@ -19,6 +19,9 @@
     check: '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>',
     chev: '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>',
     down: '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
+    left: '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>',
+    x: '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+    ext: '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6"/><path d="M20 4 10 14"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>',
   };
 
   const main = $('#doc-main');
@@ -339,6 +342,217 @@
     update();
   });
 
+  /* ---------------------------------------------------------------- Tool tables: done checkboxes + detail popup */
+  // Rows marked <tr data-tool="id"> get a done checkbox (left) and a "More details" button (right).
+  // The matching <div class="tool-detail" id="id"> (hidden below the table) is shown in one shared popup card.
+  const TOOL_KEY = 'sg-methodology-tools-v1';
+  const toolState = local.get(TOOL_KEY, {});      // { tableKey: [toolId, ...] }
+  const tools = new Map();                         // id -> tool record
+  const cellText = (el) => el.textContent.replace(/\s+/g, ' ').trim();
+  function headingFor(el) {
+    let n = el.previousElementSibling;
+    while (n && n.tagName !== 'H3') n = n.previousElementSibling;
+    if (!n) return { num: '', label: '' };
+    const num = $('.n', n);
+    const label = Array.from(n.childNodes).filter((c) => !(c.nodeType === 1 && (c.classList.contains('anchor') || c.classList.contains('n')))).map((c) => c.textContent).join('').trim();
+    return { num: num ? num.textContent.trim() : '', label };
+  }
+
+  $$('.tbl[data-tools]', main).forEach((wrap) => {
+    const table = $('table', wrap);
+    const rows = $$('tbody tr[data-tool]', table);
+    if (!rows.length) return;
+    const key = wrap.dataset.tools;
+    const labels = $$('thead th', table).map(cellText);
+    const where = headingFor(wrap);
+    const headRow = $('thead tr', table);
+    headRow.insertAdjacentHTML('afterbegin', '<th class="tbl__chk"><span class="sr-only">Done</span></th>');
+    headRow.insertAdjacentHTML('beforeend', '<th class="tbl__more"><span class="sr-only">Details</span></th>');
+    const saved = new Set(toolState[key] || []);
+    const group = { key, list: [], update: null };
+
+    rows.forEach((tr) => {
+      const id = tr.dataset.tool;
+      const detail = document.getElementById(id);
+      const cells = Array.from(tr.cells);
+      const nameCell = cells[0];
+      nameCell.classList.add('tbl__name');
+      const name = cellText(nameCell);
+      const t = {
+        id, key, name, row: tr, detail, group, where,
+        home: detail ? detail.parentElement : null,
+        links: $$('a[href]', nameCell).map((a) => ({ href: a.href, text: cellText(a) })),
+        facts: cells.slice(1).map((td, i) => ({ label: labels[i + 1] || '', html: td.innerHTML, text: cellText(td) })).filter((f) => f.text),
+      };
+      if (detail) { detail.dataset.name = name; if (t.home) t.home.hidden = true; }
+
+      const tdChk = document.createElement('td');
+      tdChk.className = 'tbl__chk';
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.className = 'chk';
+      box.checked = saved.has(id);
+      box.setAttribute('aria-label', `Mark ${name} as done`);
+      tdChk.appendChild(box);
+      tr.insertBefore(tdChk, nameCell);
+      t.box = box;
+      tr.classList.toggle('is-done', box.checked);
+      box.addEventListener('change', () => setToolDone(t, box.checked));
+
+      const tdMore = document.createElement('td');
+      tdMore.className = 'tbl__more';
+      if (detail) {
+        tdMore.innerHTML = `<button type="button" class="tool-more" aria-haspopup="dialog" aria-label="More details: ${esc(name)}"><span>More details</span>${ICON.chev}</button>`;
+        $('button', tdMore).addEventListener('click', (e) => openTool(id, e.currentTarget));
+        tr.classList.add('has-detail');
+        tr.addEventListener('click', (e) => {
+          if (e.target.closest('a, button, input, label')) return;
+          if (String(window.getSelection?.() || '').trim()) return;   // let people select text in the row
+          openTool(id, $('.tool-more', tr));
+        });
+      }
+      tr.appendChild(tdMore);
+      group.list.push(t);
+      tools.set(id, t);
+    });
+
+    // Progress bar above the table, styled like the checklists
+    const box = document.createElement('div');
+    box.className = 'checks tbl-tools';
+    box.innerHTML = `<div class="checks__head"><span class="checks__title">${esc(wrap.dataset.title || 'tools')}</span><span class="checks__right"><span class="checks__count"></span> <button type="button" class="checks__reset">reset</button></span></div>`;
+    wrap.parentNode.insertBefore(box, wrap);
+    box.appendChild(wrap);
+    const count = $('.checks__count', box);
+    group.update = () => { count.innerHTML = `<b>${group.list.filter((t) => t.box.checked).length}</b>/${group.list.length}`; };
+    $('.checks__reset', box).addEventListener('click', () => {
+      group.list.forEach((t) => { t.box.checked = false; t.row.classList.remove('is-done'); });
+      delete toolState[key];
+      local.set(TOOL_KEY, toolState);
+      group.update();
+      if (cur && cur.group === group) popDone.checked = false;
+      toast('tool checklist reset');
+    });
+    group.update();
+    checkCount += group.list.length;
+  });
+
+  function setToolDone(t, on) {
+    t.box.checked = on;
+    t.row.classList.toggle('is-done', on);
+    const set = new Set(toolState[t.key] || []);
+    on ? set.add(t.id) : set.delete(t.id);
+    if (set.size) toolState[t.key] = Array.from(set); else delete toolState[t.key];
+    local.set(TOOL_KEY, toolState);
+    t.group.update();
+    if (cur === t) popDone.checked = on;
+  }
+
+  // The popup card (one shared <dialog>; tool content is moved in and back out)
+  const pop = document.createElement('dialog');
+  pop.className = 'tpop';
+  pop.setAttribute('aria-labelledby', 'tpop-title');
+  pop.innerHTML = `<div class="tpop__card">
+    <header class="tpop__head">
+      <div class="tpop__heading"><p class="tpop__eyebrow"></p><h2 class="tpop__title" id="tpop-title"></h2><p class="tpop__links"></p></div>
+      <button type="button" class="tpop__close" aria-label="Close details">${ICON.x}</button>
+    </header>
+    <div class="tpop__body"><dl class="tpop__facts"></dl><div class="tpop__content"></div></div>
+    <footer class="tpop__foot">
+      <label class="tpop__done"><input type="checkbox" class="chk"><span>Mark as done</span></label>
+      <div class="tpop__nav">
+        <button type="button" class="tpop__step" data-step="-1">${ICON.left}<span></span></button>
+        <span class="tpop__pos"></span>
+        <button type="button" class="tpop__step" data-step="1"><span></span>${ICON.chev}</button>
+      </div>
+    </footer>
+  </div>`;
+  document.body.appendChild(pop);
+  const popEyebrow = $('.tpop__eyebrow', pop), popTitle = $('.tpop__title', pop), popLinks = $('.tpop__links', pop);
+  const popBody = $('.tpop__body', pop), popFacts = $('.tpop__facts', pop), popContent = $('.tpop__content', pop);
+  const popDone = $('.tpop__done input', pop), popPos = $('.tpop__pos', pop);
+  const [popPrev, popNext] = $$('.tpop__step', pop);
+  let cur = null, lastTrigger = null, closeTimer = 0;
+
+  function showTool(t) {
+    if (cur && cur.detail && cur.home) cur.home.appendChild(cur.detail);
+    cur = t;
+    popEyebrow.innerHTML = `${t.where.num ? `<b>${esc(t.where.num)}</b>` : ''}${esc(t.where.label)}`;
+    popTitle.textContent = t.name;
+    popLinks.innerHTML = t.links.map((l) => `<a href="${esc(l.href)}" target="_blank" rel="noopener noreferrer">${esc(l.text)}${ICON.ext}</a>`).join('');
+    popLinks.hidden = !t.links.length;
+    popFacts.innerHTML = t.facts.map((f) => `<div><dt>${esc(f.label)}</dt><dd>${f.html}</dd></div>`).join('');
+    popContent.replaceChildren();
+    if (t.detail) popContent.appendChild(t.detail);
+    popDone.checked = t.box.checked;
+    const list = t.group.list, i = list.indexOf(t);
+    const prev = list[i - 1], next = list[i + 1];
+    popPos.textContent = `${i + 1} / ${list.length}`;
+    [[popPrev, prev, 'Previous'], [popNext, next, 'Next']].forEach(([btn, tool, word]) => {
+      btn.disabled = !tool;
+      $('span', btn).textContent = tool ? tool.name : '';
+      btn.setAttribute('aria-label', tool ? `${word} tool: ${tool.name}` : `No ${word.toLowerCase()} tool`);
+    });
+    popBody.scrollTop = 0;
+  }
+
+  function openTool(id, trigger) {
+    const t = tools.get(id);
+    if (!t || !t.detail) return false;
+    clearTimeout(closeTimer);
+    if (trigger) lastTrigger = trigger;
+    showTool(t);
+    if (!pop.open) {
+      if (typeof pop.showModal === 'function') pop.showModal(); else pop.setAttribute('open', '');
+    }
+    document.body.classList.add('is-locked');
+    requestAnimationFrame(() => requestAnimationFrame(() => pop.classList.add('is-open')));
+    $('.tpop__close', pop).focus({ preventScroll: true });
+    return true;
+  }
+
+  function stepTool(d) {
+    if (!cur) return;
+    const list = cur.group.list, next = list[list.indexOf(cur) + d];
+    if (!next) return;
+    showTool(next);
+    lastTrigger = $('.tool-more', next.row);
+    if (!reduceMotion) { popBody.classList.remove('is-swap'); void popBody.offsetWidth; popBody.classList.add('is-swap'); }
+  }
+
+  function closeTool(restore = true) {
+    if (!pop.open) return;
+    pop.classList.remove('is-open');
+    document.body.classList.remove('is-locked');
+    clearTimeout(closeTimer);
+    closeTimer = setTimeout(() => {
+      if (typeof pop.close === 'function') pop.close(); else pop.removeAttribute('open');
+      if (cur && cur.detail && cur.home) cur.home.appendChild(cur.detail);
+      const row = cur && cur.row;
+      cur = null;
+      if (!restore) return;
+      if (lastTrigger && document.contains(lastTrigger)) lastTrigger.focus({ preventScroll: true });
+      if (row) { const r = row.getBoundingClientRect(); if (r.bottom < 0 || r.top > window.innerHeight) row.scrollIntoView({ block: 'center' }); }
+    }, reduceMotion ? 0 : 280);
+  }
+
+  $('.tpop__close', pop).addEventListener('click', () => closeTool());
+  pop.addEventListener('cancel', (e) => { e.preventDefault(); closeTool(); });   // Esc
+  pop.addEventListener('mousedown', (e) => { pop.downOnScrim = e.target === pop; });
+  pop.addEventListener('click', (e) => { if (e.target === pop && pop.downOnScrim) closeTool(); });   // click outside the card
+  popPrev.addEventListener('click', () => stepTool(-1));
+  popNext.addEventListener('click', () => stepTool(1));
+  popDone.addEventListener('change', () => { if (cur) setToolDone(cur, popDone.checked); });
+  pop.addEventListener('keydown', (e) => {
+    if (e.target.closest('input, textarea')) return;
+    if (e.key === 'ArrowRight') { e.preventDefault(); stepTool(1); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); stepTool(-1); }
+  });
+  // In-page links inside the popup (e.g. "see 2.7") close it before navigating
+  popBody.addEventListener('click', (e) => {
+    const a = e.target.closest('a[href^="#"]');
+    if (a && !document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1)))?.classList.contains('tool-detail')) closeTool(false);
+  }, true);
+
   /* ---------------------------------------------------------------- Hero stats (counted from the page, never hard-coded) */
   const setStat = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
   setStat('stat-phases', sections.filter((s) => /^\d+$/.test(s.dataset.idx || '')).length);
@@ -422,6 +636,15 @@
   function goTo(id, smooth = true) {
     const el = document.getElementById(id);
     if (!el) return false;
+    if (el.classList.contains('tool-detail') && tools.has(id)) {   // a tool: show its row, open its popup
+      const t = tools.get(id);
+      const tsec = t.row.closest('.doc-sec');
+      if (tsec && tsec.classList.contains('is-collapsed')) setCollapsed(tsec, false);
+      closeDrawer();
+      t.row.scrollIntoView({ block: 'center', behavior: 'auto' });
+      openTool(id, $('.tool-more', t.row));
+      return true;
+    }
     const sec = el.closest('.doc-sec');
     if (sec && sec.classList.contains('is-collapsed') && el !== sec) setCollapsed(sec, false);
     closeDrawer();
@@ -550,6 +773,13 @@
       const title = headingText(h).replace(/^(\d+(\.\d+)*)\s*/, '$1 ');
       entries.push({ id, title, path: sectionLabel(h), text, lt: title.toLowerCase(), lx: text.toLowerCase(), level: h.tagName });
     });
+    // One entry per tool popup, so a search for a tool opens its details directly
+    tools.forEach((t) => {
+      if (!t.detail) return;
+      const text = `${t.facts.map((f) => f.text).join(' · ')} ${t.detail.textContent}`.replace(/\s+/g, ' ').trim();
+      const title = `${t.name} — tool details`;
+      entries.push({ id: t.id, title, path: sectionLabel(t.row), text, lt: title.toLowerCase(), lx: text.toLowerCase(), level: 'TOOL' });
+    });
     return entries;
   }
   function snippet(text, lx, terms) {
@@ -592,6 +822,7 @@
       if (!ok) continue;
       if (e.lt.includes(query)) score += 12;
       if (e.level === 'H4') score += 2;
+      if (e.level === 'TOOL') score += 3;
       scored.push({ e, score });
     }
     scored.sort((a, b) => b.score - a.score);
