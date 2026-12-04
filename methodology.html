@@ -648,7 +648,7 @@ curl -s "https://crt.sh/?O=Example%20Inc&amp;output=json" | jq -r '.[].common_na
       <thead><tr><th>Tool</th><th>Technique</th><th>Traffic it generates</th></tr></thead>
       <tbody>
         <tr data-tool="tool-subfinder"><td><a href="https://github.com/projectdiscovery/subfinder">Subfinder</a></td><td>Aggregates dozens of sources, then optionally resolves results (<code>-active</code>) and removes wildcards (<code>-nW</code>)</td><td>DNS lookups through your resolvers, only when resolving</td></tr>
-        <tr data-tool="tool-gobuster"><td><a href="https://github.com/OJ/gobuster">Gobuster</a></td><td><code>dns</code> mode: wordlist brute force. <code>vhost</code> mode: Host-header guessing</td><td>One DNS query (or HTTP request) per word</td></tr>
+        <tr data-tool="tool-sublist3r"><td><a href="https://github.com/aboul3la/Sublist3r">Sublist3r</a></td><td>Search-engine and passive-source enumeration; optional wordlist brute force through the bundled subbrute (<code>-b</code>)</td><td>Queries to third-party sources; with <code>-b</code>, one DNS query per word; with <code>-p</code>, TCP connections to found hosts</td></tr>
         <tr data-tool="tool-amass"><td><a href="https://github.com/owasp-amass/amass">Amass</a> (active)</td><td>Brute force, name alterations, zone-transfer attempts, certificate grabbing from live hosts</td><td>DNS queries plus TLS connections to target hosts</td></tr>
         <tr data-tool="tool-ffuf"><td><a href="https://github.com/ffuf/ffuf">ffuf</a></td><td>HTTP-based discovery: <code>FUZZ.example.com</code> in the URL, or in the Host header</td><td>DNS plus an HTTP request for every resolving name</td></tr>
       </tbody>
@@ -670,20 +670,19 @@ subfinder -d example.com -all -active -nW -ip -rL resolvers.txt -silent \
 # Many root domains, JSON lines with the source of every hit (provenance)
 subfinder -dL roots.txt -all -oJ -cs -silent -o recon/active/subfinder.jsonl</code></pre>
       </div>
-      <div class="tool-detail" id="tool-gobuster">
-<pre data-lang="bash" data-title="gobuster"><code># DNS brute force against one resolver, moderate threads
-gobuster dns --domain example.com --wordlist wordlist.txt \
-  --resolver 1.1.1.1:53 --threads 20 --output recon/active/gobuster-dns.raw
+      <div class="tool-detail" id="tool-sublist3r">
+<pre data-lang="bash" data-title="sublist3r"><code># Passive pass: search engines and public sources only, one hostname per line
+sublist3r -d example.com -o recon/active/sublist3r.txt
 
-# Gobuster prints "Found: host" lines; keep only the hostname
-awk '/Found:/{print $2}' recon/active/gobuster-dns.raw | sort -u &gt; recon/active/gobuster-dns.txt
+# Limit to specific engines (comma-separated) when some are blocked or slow
+sublist3r -d example.com -e virustotal,ssl,dnsdumpster,netcraft -o recon/active/sublist3r-engines.txt
 
-# Wildcard zone: gobuster aborts by default. Add --wildcard only if you filter afterwards (2.7)
+# Add subbrute DNS brute force, moderate threads (active: needs permission)
+sublist3r -d example.com -b -t 20 -o recon/active/sublist3r-brute.txt
 
-# Virtual hosts on an approved server (see 2.5)
-gobuster vhost --url https://app.example.com --wordlist vhosts.txt --append-domain \
-  --threads 10 --delay 200ms --output recon/active/gobuster-vhost.txt</code></pre>
-        <p class="mono" style="font-size:12.5px;color:var(--muted)">Gobuster renamed several short flags in v3.7; the long flags shown here work in both versions <a class="flag" href="#appendix-flags">verify</a></p>
+# Normalise before merging; Sublist3r does not filter wildcard answers (2.8)
+sort -u recon/active/sublist3r*.txt &gt; recon/active/sublist3r-all.txt</code></pre>
+        <p class="mono" style="font-size:12.5px;color:var(--muted)">Sublist3r is no longer actively maintained and some engines fail or get rate-limited; brute force uses subbrute's bundled resolver list <a class="flag" href="#appendix-flags">verify</a></p>
       </div>
       <div class="tool-detail" id="tool-amass">
 <pre data-lang="bash" data-title="amass"><code># Active enumeration: brute force + certificate grabbing + zone-transfer attempts
@@ -704,7 +703,7 @@ ffuf -u https://FUZZ.example.com/ -w wordlist.txt \
 jq -r '.results[].url' recon/active/ffuf-sub.json \
   | sed -E 's#^https?://##; s#/.*##' | sort -u &gt; recon/active/ffuf-sub.txt
 
-# Host-header mode for names that exist only on a shared server (see 2.5)
+# Host-header mode for names that exist only on a shared server (see 2.6)
 ffuf -u https://app.example.com/ -H "Host: FUZZ.example.com" -w vhosts.txt \
   -rate 2 -mc all -fs 0 -ac</code></pre>
       </div>
@@ -713,12 +712,45 @@ ffuf -u https://app.example.com/ -H "Host: FUZZ.example.com" -w vhosts.txt \
     <ul class="checklist" data-key="sub-active" data-title="active enumeration">
       <li>Confirm that DNS brute force and virtual-host probing are permitted.</li>
       <li>Always use a <strong>validated resolver list</strong>.</li>
-      <li>Bound concurrency (<code>--threads</code>, <code>-dns-qps</code>, <code>-rate</code>) so DNS and application availability are not affected; many programs dislike aggressive DNS floods.</li>
-      <li>Check for wildcard DNS before trusting Gobuster or ffuf hits (2.7).</li>
-      <li>Brute force with a quality wordlist, then <strong>permute the winners</strong> and re-resolve (2.4).</li>
+      <li>Bound concurrency (<code>-t</code>, <code>-dns-qps</code>, <code>-rate</code>) so DNS and application availability are not affected; many programs dislike aggressive DNS floods.</li>
+      <li>Check for wildcard DNS before trusting Sublist3r brute-force or ffuf hits (2.8).</li>
+      <li>Brute force with a quality wordlist, then <strong>permute the winners</strong> and re-resolve (2.5).</li>
     </ul>
 
-    <h3 id="sub-perm"><span class="n">2.4</span>Permutation-based enumeration</h3>
+    <h3 id="sub-live"><span class="n">2.4</span>Combine unique subdomains &amp; find live hosts</h3>
+    <p>Every discovery tool writes its own file, and their results overlap heavily. Right after discovery, fold them into <strong>one deduplicated list</strong>, then use httpx to keep only the names that actually answer HTTP. This gives a working target list quickly; <a href="#sub-merge">2.7</a> to <a href="#sub-probe">2.9</a> refine it with provenance, wildcard filtering and richer metadata.</p>
+    <p><strong>Step 1: one file of unique subdomains.</strong> Merge the output of every tool, normalize each line to a bare hostname, keep only in-scope names and remove duplicates.</p>
+<pre data-lang="bash" data-title="combine unique"><code># All tool outputs → lowercase → strip scheme, path/port, ",ip" suffix, leading "*." and trailing dot
+cat recon/passive/*.txt recon/active/*.txt \
+  | tr '[:upper:]' '[:lower:]' \
+  | sed -E 's#^https?://##; s#[/:,].*$##; s/^\*\.//; s/\.$//' \
+  | grep -E '(^|\.)example\.com$' \
+  | sort -u &gt; recon/merged/unique_subs.txt
+
+# How many unique candidates, and how many each tool contributed
+wc -l recon/merged/unique_subs.txt
+wc -l recon/passive/*.txt recon/active/*.txt</code></pre>
+    <p><strong>Step 2: filter live subdomains with <a href="https://github.com/projectdiscovery/httpx">httpx</a>.</strong> httpx tries HTTPS, falls back to HTTP, and prints only hosts that respond, as URLs.</p>
+<pre data-lang="bash" data-title="httpx live"><code># Live subdomains only (ports 80/443), rate-limited
+httpx -l recon/merged/unique_subs.txt -silent -threads 25 -rl 10 \
+  -o recon/merged/live_subs.txt
+
+# Same probe with status code and title for a first look
+httpx -l recon/merged/unique_subs.txt -silent -status-code -title -follow-redirects \
+  -threads 25 -rl 10 -o recon/merged/live_subs_status.txt
+
+# Bare hostnames of the live subdomains, for tools that want names rather than URLs
+sed -E 's#^https?://##; s#[/:].*$##' recon/merged/live_subs.txt \
+  | sort -u &gt; recon/merged/live_hosts.txt</code></pre>
+    <ul class="checklist" data-key="sub-live" data-title="combine &amp; find live hosts">
+      <li>Merge the output of <strong>every</strong> passive and active tool into <code>unique_subs.txt</code>; keep the per-tool files untouched.</li>
+      <li>Normalize before deduplicating: lowercase, no scheme, port, path, <code>*.</code> prefix or trailing dot.</li>
+      <li>Probe with httpx at a bounded rate (<code>-rl</code>, <code>-threads</code>).</li>
+      <li>Keep hosts that return 401, 403 or 404; they are live and often interesting.</li>
+      <li>A name that fails the HTTP probe is not necessarily dead: it may run other services, so check ports (<a href="#surf-ports">3.1</a>) before dropping it.</li>
+    </ul>
+
+    <h3 id="sub-perm"><span class="n">2.5</span>Permutation-based enumeration</h3>
     <p>Generate a <strong>bounded</strong> candidate set from names already known to exist: environments (<code>dev</code>, <code>staging</code>, <code>uat</code>), regions, services, numbering and organization initials. Then resolve with wildcard filtering.</p>
 <pre data-lang="bash"><code># Generate alterations from resolved names (alterx or gotator), then resolve
 alterx -l recon/merged/resolved.txt -o recon/active/perms.txt
@@ -726,14 +758,14 @@ gotator -sub subs.txt -perm permutations.txt -depth 1 -numbers 1 -mindup &gt; re
 puredns resolve recon/active/perms.txt -r resolvers.txt --write recon/active/perms_resolved.txt</code></pre>
     <p class="mono" style="font-size:12.5px;color:var(--muted)">gotator flags: verify with the installed version's <code>-help</code> <a class="flag" href="#appendix-flags">verify</a></p>
 
-    <h3 id="sub-vhost"><span class="n">2.5</span>Virtual host discovery</h3>
+    <h3 id="sub-vhost"><span class="n">2.6</span>Virtual host discovery</h3>
     <p>Use it when several names share one IP (CDN origins, shared hosting). Run it only against an <strong>approved</strong> server. Establish a baseline response first, then filter response-size noise. Never use it to reach unrelated tenants.</p>
 <pre data-lang="bash"><code># Vary the Host header against an authorized server; auto-calibrate and filter empty responses
 ffuf -w vhosts.txt -u https://app.example.com/ -H "Host: FUZZ.example.com" \
   -rate 2 -mc all -fs 0 -ac</code></pre>
     <p>Filter vhost results manually: a different status, length or title is <strong>not</strong> automatically proof of a valid host.</p>
 
-    <h3 id="sub-merge"><span class="n">2.6</span>Merge, normalize &amp; track provenance</h3>
+    <h3 id="sub-merge"><span class="n">2.7</span>Merge, normalize &amp; track provenance</h3>
     <p>After running many tools, consolidate the results without losing where each name came from.</p>
 <pre data-lang="bash"><code># Merge → lowercase → strip scheme, path/port, leading "*." and trailing dot → scope suffix → dedupe
 cat recon/passive/*.txt recon/active/*.txt \
@@ -749,7 +781,7 @@ for f in recon/passive/*.txt recon/active/*.txt; do
 done | sort -u &gt; recon/merged/asset-sources.csv</code></pre>
     <aside class="callout callout--warn"><svg class="icon" aria-hidden="true"><use href="#ic-warn"/></svg><div><p class="callout__t">The suffix filter is a convenience, not a scope model</p><p>It cannot model arbitrary scope rules or exclusions, so maintain the program allowlist and denylist separately. Keep a fuller <code>asset-sources.csv</code> (<code>hostname,source,first_seen,notes</code>), reject malformed labels and IP literals, and never silently discard the raw source files.</p></div></aside>
 
-    <h3 id="sub-resolve"><span class="n">2.7</span>DNS resolution &amp; wildcard filtering</h3>
+    <h3 id="sub-resolve"><span class="n">2.8</span>DNS resolution &amp; wildcard filtering</h3>
 <pre data-lang="bash"><code># Resolve and capture A/AAAA/CNAME records
 dnsx -l recon/merged/all_subs.txt -a -aaaa -cname -resp -silent -o recon/merged/resolved-records.txt
 
@@ -762,7 +794,7 @@ puredns resolve recon/merged/all_subs.txt -r resolvers.txt --write recon/merged/
       <li>Flag dangling CNAMEs as subdomain-takeover candidates (<a href="#v-takeover">4.8</a>).</li>
     </ul>
 
-    <h3 id="sub-probe"><span class="n">2.8</span>HTTP probing</h3>
+    <h3 id="sub-probe"><span class="n">2.9</span>HTTP probing</h3>
 <pre data-lang="bash"><code># Probe common web ports and capture rich metadata (JSON lines for later processing)
 httpx -l recon/merged/resolved.txt -ports 80,443,8080,8443,8000,8888 \
   -status-code -title -tech-detect -web-server -cdn -content-length -location -favicon \
@@ -784,7 +816,7 @@ nuclei -l recon/merged/live.txt -tags misconfig,tech -severity info,low,medium \
       <li>Template tags are not a guarantee of non-intrusiveness; review templates before running.</li>
     </ul>
 
-    <h3 id="sub-classify"><span class="n">2.9</span>Subdomain classification &amp; prioritization</h3>
+    <h3 id="sub-classify"><span class="n">2.10</span>Subdomain classification &amp; prioritization</h3>
     <p>Tag every live host: <strong>production, staging, development, testing/UAT, admin panel, authentication/SSO portal, API, internal-looking, legacy, file/storage, cloud-hosted, third party</strong>. Dev, staging and legacy assets are often under-hardened.</p>
     <ol class="list">
       <li><strong>Admin / internal / staging / dev</strong> hosts: weaker auth, debug features on.</li>
@@ -861,7 +893,7 @@ rustscan -a app.example.com -b 500 -t 2000 -- -sV -T2</code></pre>
     </ul>
 
     <h3 id="surf-screens"><span class="n">3.2</span>HTTP probing &amp; visual triage</h3>
-    <p>Probing is covered in <a href="#sub-probe">2.8</a>. Screenshots help group production-like services and spot default pages quickly; capture them only for reviewed hosts at low concurrency.</p>
+    <p>Probing is covered in <a href="#sub-probe">2.9</a>. Screenshots help group production-like services and spot default pages quickly; capture them only for reviewed hosts at low concurrency.</p>
 <pre data-lang="bash"><code>gowitness scan file -f recon/merged/live.txt
 # or
 httpx -l recon/merged/live.txt -silent -screenshot -srd screenshots/</code></pre>
@@ -2278,9 +2310,9 @@ Content-Type: application/json
       <div class="stage"><span class="stage__n">stage 2</span><div><h4>Enumerate assets</h4><ol style="--start:4">
         <li><b>Passive subdomain enumeration</b>: Subfinder, passive Amass, Assetfinder, Findomain, crt.sh, Chaos, datasets and code search, with API keys (<a href="#sub-passive">2.1</a>).</li>
         <li><b>Active subdomain enumeration</b>: only if allowed; bounded brute force and permutations with validated resolvers; vhost discovery (<a href="#sub-active">2.3</a>).</li>
-        <li><b>Merging &amp; deduplication</b>: normalize, dedupe, strip out-of-scope names, keep raw files and provenance (<a href="#sub-merge">2.6</a>).</li>
-        <li><b>DNS resolution &amp; filtering</b>: A/AAAA/CNAME, wildcard behaviour, dead names, uncertainty (<a href="#sub-resolve">2.7</a>).</li>
-        <li><b>HTTP probing &amp; classification</b>: status/title/tech/CDN/IP/ASN; dedupe by hash; tag production, staging, API, admin, legacy, third party (<a href="#sub-probe">2.8</a>, <a href="#sub-classify">2.9</a>).</li>
+        <li><b>Merging &amp; deduplication</b>: normalize, dedupe, strip out-of-scope names, keep raw files and provenance (<a href="#sub-merge">2.7</a>).</li>
+        <li><b>DNS resolution &amp; filtering</b>: A/AAAA/CNAME, wildcard behaviour, dead names, uncertainty (<a href="#sub-resolve">2.8</a>).</li>
+        <li><b>HTTP probing &amp; classification</b>: status/title/tech/CDN/IP/ASN; dedupe by hash; tag production, staging, API, admin, legacy, third party (<a href="#sub-probe">2.9</a>, <a href="#sub-classify">2.10</a>).</li>
       </ol></div></div>
 
       <div class="stage"><span class="stage__n">stage 3</span><div><h4>Map the attack surface</h4><ol style="--start:9">
